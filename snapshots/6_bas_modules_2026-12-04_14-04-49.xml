@@ -1,0 +1,20 @@
+<directory_structure>
+DUNES_REBRAND_SCAN.txt
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="DUNES_REBRAND_SCAN.txt">
+]633;E;echo "=== 1. PACKAGE.JSON / ЗБІРКА СТИЛІВ ===";2bec97ac-6fc2-4100-8d80-903bdfa08153]633;C=== 1. PACKAGE.JSON / ЗБІРКА СТИЛІВ ===
+
+=== 2. УСІ ФАЙЛИ З ЖОВТИМИ КОЛЬОРАМИ (FCC932 / EAB71E / FFEB3B / FDE047 тощо) ===
+
+=== 3. ФАЙЛИ СТИЛІВ (CSS / SCSS) ===
+
+=== 4. ШАБЛОНИ (HEADER / FOOTER / BLOCKS / TEMPLATES) ===
+
+=== 5. ФАЙЛИ ЛОГОТИПІВ, ІКОНОК ТА FAVICON ===
+</file>
+
+</files>

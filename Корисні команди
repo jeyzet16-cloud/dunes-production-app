@@ -1,0 +1,12 @@
+./start.sh
+
+C:\Windows\system32\inetsrv\appcmd.exe set config "Default Web Site/SmallCompany" -section:system.webServer/security/authentication/anonymousAuthentication /enabled:"True" /commit:apphost
+C:\Windows\system32\inetsrv\appcmd.exe set config "Default Web Site/SmallCompany" -section:system.webServer/security/authentication/windowsAuthentication /enabled:"False" /commit:apphost
+iisreset
+
+
+curl -u Office1:1 -s http://100.88.188.121/SmallCompany/hs/dunes_api/v1/stock
+
+http://100.106.60.70:5173
+
+localStorage.clear(); location.reload();

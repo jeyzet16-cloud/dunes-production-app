@@ -1,0 +1,4296 @@
+<directory_structure>
+src/
+  components/
+    cutter/
+      canvas/
+        CanvasBufferPanel.tsx
+        CanvasStripSvgList.tsx
+        DefectModal.tsx
+        InteractiveCuttingCanvas.tsx
+        StripFocusModal.tsx
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="src/components/cutter/canvas/CanvasBufferPanel.tsx">
+import React from 'react';
+import type { BufferedCutPiece, RollStockItem } from '../../../types/domain';
+import type { CutStrip } from '../../../modules/cutting/stripLayoutCalculator';
+
+interface CanvasBufferPanelProps {
+  strips: CutStrip[];
+  activeTasksCount: number;
+  fabricName: string;
+  rollWidthMm: number;
+  totalLengthMm: number;
+  canEditLayout: boolean;
+  trimLeft: number;
+  trimRight: number;
+  onLeftTrimChange: (val: number) => void;
+  onRightTrimChange: (val: number) => void;
+  zoomScale: number;
+  onZoomChange: (updater: (prev: number) => number) => void;
+  onZoomReset: () => void;
+  isReadOnly: boolean;
+  isBaselineLocked: boolean;
+  isRevisionUnlocked: boolean;
+  isDefectMode: boolean;
+  onToggleDefectMode: () => void;
+  onRequestDefectUnlock?: () => void;
+  isFullScreenActive: boolean;
+  onToggleFullscreen: () => void;
+  bufferedPieces: BufferedCutPiece[];
+  otherAvailableRolls: RollStockItem[];
+  targetTransferRollId: string;
+  onTargetTransferRollChange: (id: string) => void;
+  onTransferBufferedToRoll?: (
+    taskIds: string[],
+    targetRollId: string,
+    switchToRoll?: boolean
+  ) => void;
+  onRestoreToOriginalPlace: (piece: BufferedCutPiece) => void;
+  onRestoreToFreeSlot: (piece: BufferedCutPiece) => void;
+  onRestoreToEndOfQueue: (piece: BufferedCutPiece) => void;
+  getCanvasRollId: (r: RollStockItem | null | undefined, idx?: number) => string;
+}
+
+export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
+  strips,
+  activeTasksCount,
+  fabricName,
+  rollWidthMm,
+  totalLengthMm,
+  canEditLayout,
+  trimLeft,
+  trimRight,
+  onLeftTrimChange,
+  onRightTrimChange,
+  zoomScale,
+  onZoomChange,
+  onZoomReset,
+  isReadOnly,
+  isBaselineLocked,
+  isRevisionUnlocked,
+  isDefectMode,
+  onToggleDefectMode,
+  onRequestDefectUnlock,
+  isFullScreenActive,
+  onToggleFullscreen,
+  bufferedPieces,
+  otherAvailableRolls,
+  targetTransferRollId,
+  onTargetTransferRollChange,
+  onTransferBufferedToRoll,
+  onRestoreToOriginalPlace,
+  onRestoreToFreeSlot,
+  onRestoreToEndOfQueue,
+  getCanvasRollId,
+}) => {
+  return (
+    <>
+      {/* 1. Компактна верхня панель схеми розкрою */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 bg-slate-900/95 px-3.5 py-2 rounded-2xl border border-slate-800">
+        <div className="flex items-center gap-2.5">
+          <span className="text-lg">🗺️</span>
+          <div>
+            <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">
+              Схема розкрою ({strips.length} смуг, {activeTasksCount} полотен):
+            </span>
+            <span className="text-xs font-black text-white font-mono">
+              {fabricName}{' '}
+              <span className="text-sky-400">
+                ({rollWidthMm} мм × {(totalLengthMm / 1000).toFixed(2)} м)
+              </span>
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-700/80 px-2.5 py-1 rounded-xl text-xs">
+            <span className="text-slate-400">Кромка: ⬅</span>
+            <input
+              type="number"
+              disabled={!canEditLayout}
+              value={trimLeft}
+              onChange={(e) => onLeftTrimChange(Number(e.target.value) || 0)}
+              className="w-11 bg-slate-900 text-amber-400 font-bold font-mono text-center rounded py-0.5 border border-slate-800 focus:outline-none disabled:opacity-40"
+            />
+            <span className="text-slate-600">|</span>
+            <span className="text-slate-400">➡</span>
+            <input
+              type="number"
+              disabled={!canEditLayout}
+              value={trimRight}
+              onChange={(e) => onRightTrimChange(Number(e.target.value) || 0)}
+              className="w-11 bg-slate-900 text-amber-400 font-bold font-mono text-center rounded py-0.5 border border-slate-800 focus:outline-none disabled:opacity-40"
+            />
+            <span className="text-slate-400 font-mono text-[10px]">мм</span>
+          </div>
+
+          <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+            <button
+              type="button"
+              onClick={() =>
+                onZoomChange((prev) => Math.max(0.6, Number((prev - 0.15).toFixed(2))))
+              }
+              className="px-2 py-0.5 text-slate-300 hover:text-white font-black text-sm rounded hover:bg-slate-800 cursor-pointer"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              onClick={onZoomReset}
+              className="px-2 py-0.5 text-xs font-mono font-bold text-sky-400 cursor-pointer"
+            >
+              {Math.round(zoomScale * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onZoomChange((prev) => Math.min(1.6, Number((prev + 0.15).toFixed(2))))
+              }
+              className="px-2 py-0.5 text-slate-300 hover:text-white font-black text-sm rounded hover:bg-slate-800 cursor-pointer"
+            >
+              +
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={isReadOnly}
+            onClick={() => {
+              if (isBaselineLocked && !isRevisionUnlocked) {
+                if (onRequestDefectUnlock) {
+                  onRequestDefectUnlock();
+                } else {
+                  alert(
+                    '🔒 План зафіксовано! Щоб позначити брак на рулоні та перерахувати смуги, запросіть дозвіл у головного диспетчера.'
+                  );
+                }
+                return;
+              }
+              onToggleDefectMode();
+            }}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 dunes-scaled-btn ${
+              isReadOnly
+                ? 'bg-slate-900 border-slate-800 text-slate-600 cursor-not-allowed opacity-50'
+                : isBaselineLocked && !isRevisionUnlocked
+                ? 'bg-amber-950/80 hover:bg-amber-900 border-amber-500/80 text-amber-300 shadow-lg shadow-amber-950/50 cursor-pointer'
+                : isDefectMode
+                ? 'bg-red-600 text-white border-red-400 shadow-lg shadow-red-600/30 animate-pulse cursor-pointer'
+                : 'bg-slate-900 text-red-400 border-red-900/60 hover:bg-red-950/40 cursor-pointer'
+            }`}
+          >
+            <span>{isBaselineLocked && !isRevisionUnlocked ? '📢' : '⚠️'}</span>
+            <span>
+              {isBaselineLocked && !isRevisionUnlocked
+                ? 'Повідомити про брак диспетчеру'
+                : isDefectMode
+                ? 'Виділіть брак (Активно)'
+                : 'Позначити брак'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-md shadow-sky-600/30 cursor-pointer dunes-scaled-btn"
+          >
+            <span>⛶</span>
+            <span>{isFullScreenActive ? 'Згорнути' : 'На весь екран'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 2. Компактний буфер очікування над полотном */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-1.5 space-y-2 shadow-inner">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-sm">📦</span>
+            <span className="text-xs font-black text-white tracking-wide">
+              Буфер очікування ({bufferedPieces.length} шт):
+            </span>
+            {bufferedPieces.length === 0 && (
+              <span className="text-[11px] text-slate-400">
+                порожньо — подвійний клік по деталі або кнопка ⏳ тимчасово знімає її зі столу
+              </span>
+            )}
+          </div>
+
+          {bufferedPieces.length > 0 &&
+            otherAvailableRolls.length > 0 &&
+            onTransferBufferedToRoll && (
+              <div className="flex flex-wrap items-center gap-2 bg-slate-950 border border-sky-500/60 px-2.5 py-1 rounded-xl">
+                <span className="text-[11px] font-bold text-sky-300">
+                  🧵 Перенести буфер на:
+                </span>
+                <select
+                  value={targetTransferRollId}
+                  onChange={(e) => onTargetTransferRollChange(e.target.value)}
+                  className="bg-slate-900 text-white font-mono font-bold text-[11px] px-2 py-0.5 rounded-lg border border-slate-700 focus:outline-none cursor-pointer"
+                >
+                  {otherAvailableRolls.map((r, idx) => {
+                    const rId = getCanvasRollId(r, idx);
+                    return (
+                      <option key={rId} value={rId}>
+                        #{r.seriesName} ({r.quantity} {r.unit})
+                      </option>
+                    );
+                  })}
+                </select>
+
+                <button
+                  type="button"
+                  disabled={isReadOnly || !targetTransferRollId}
+                  onClick={() => {
+                    if (!targetTransferRollId) return;
+                    onTransferBufferedToRoll(
+                      bufferedPieces.map((bp) => bp.taskId),
+                      targetTransferRollId,
+                      false
+                    );
+                  }}
+                  className="px-2.5 py-1 bg-sky-700 hover:bg-sky-600 text-white rounded-lg text-[10px] font-black cursor-pointer"
+                >
+                  📤 Перенести всі ({bufferedPieces.length} шт)
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isReadOnly || !targetTransferRollId}
+                  onClick={() => {
+                    if (!targetTransferRollId) return;
+                    onTransferBufferedToRoll(
+                      bufferedPieces.map((bp) => bp.taskId),
+                      targetTransferRollId,
+                      true
+                    );
+                  }}
+                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[10px] font-black cursor-pointer"
+                >
+                  📤 Перенести й відкрити ➔
+                </button>
+              </div>
+            )}
+        </div>
+
+        {bufferedPieces.length > 0 && (
+          <div className="dunes-dynamic-cards-grid pt-1">
+            {bufferedPieces.map((p) => {
+              const originalStrip = strips.find((s) => s.index === p.originalStripIndex);
+              const isOriginalStripCut = Boolean(
+                originalStrip?.isFullyCut ||
+                  originalStrip?.pieces.some(
+                    (piece: any) =>
+                      piece.task.isCut || (piece.task as any).isSubmittedToBas
+                  )
+              );
+
+              return (
+                <div
+                  key={p.taskId}
+                  className="bg-slate-950 border border-amber-500/60 rounded-xl p-2 flex flex-col justify-between gap-1.5 shadow-md"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono font-black text-sky-400">
+                      #{p.customerOrderNumber || p.orderNumber}
+                    </span>
+                    <span className="font-mono text-amber-300 font-bold text-[11px]">
+                      {p.widthMm} × {p.heightMm} мм
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-slate-800">
+                    <button
+                      type="button"
+                      disabled={isOriginalStripCut || !canEditLayout}
+                      onClick={() => onRestoreToOriginalPlace(p)}
+                      className="flex-1 py-1 bg-amber-600 hover:bg-amber-500 disabled:opacity-30 text-white rounded text-[10px] font-bold cursor-pointer dunes-scaled-btn"
+                    >
+                      ↩ На своє
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canEditLayout}
+                      onClick={() => onRestoreToFreeSlot(p)}
+                      className="flex-1 py-1 bg-sky-600 hover:bg-sky-500 disabled:opacity-30 text-white rounded text-[10px] font-bold cursor-pointer dunes-scaled-btn"
+                    >
+                      ⚡ У вільне
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canEditLayout}
+                      onClick={() => onRestoreToEndOfQueue(p)}
+                      className="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-300 rounded text-[10px] font-bold cursor-pointer dunes-scaled-btn"
+                    >
+                      🔚 В кінець
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </>
+  );
+};
+</file>
+
+<file path="src/components/cutter/canvas/CanvasStripSvgList.tsx">
+import React from 'react';
+import type { FabricCutTaskItem } from '../../../types/domain';
+import { getPrimaryOrderNumber } from '../../../utils/orderNumberHelper';
+import {
+  STRIP_GAP,
+  type CutStrip,
+  type CutStripPiece,
+  type CutRemnantZone,
+  type FabricDefectZone,
+} from '../../../modules/cutting/stripLayoutCalculator';
+import type { HoverStripDropInfo } from './InteractiveCuttingCanvas';
+
+const LEFT_SIDEBAR_WIDTH = 68;
+
+interface CanvasStripSvgListProps {
+  svgRef: React.RefObject<SVGSVGElement | null>;
+  rollWidthMm: number;
+  totalSchematicHeight: number;
+  trimLeft: number;
+  trimRight: number;
+  rulerTicks: number[];
+  strips: CutStrip[];
+  defects: FabricDefectZone[];
+  canEditLayout: boolean;
+  isReadOnly: boolean;
+  isDefectMode: boolean;
+  maxRollLengthMm?: number;
+  dragState: {
+    task: FabricCutTaskItem;
+    pieceW: number;
+    pieceH: number;
+    sourceStripId: string;
+    startClientX: number;
+    startClientY: number;
+    currentSvgX: number;
+    currentSvgY: number;
+    hasMoved: boolean;
+  } | null;
+  drawingRect: {
+    stripIndex: number;
+    startX: number;
+    startY: number;
+    currX: number;
+    currY: number;
+  } | null;
+  hoveredSwapTarget: { strip: CutStrip; piece: CutStripPiece } | null;
+  hoveredInsertGapIndex: number | null;
+  activeHoverStripInfo: HoverStripDropInfo | null;
+  onSvgPointerDown: (e: React.PointerEvent<SVGSVGElement>) => void;
+  onSvgPointerMove: (e: React.PointerEvent<SVGSVGElement>) => void;
+  onSvgPointerUp: () => void;
+  onStartDrag: (
+    e: React.PointerEvent,
+    task: FabricCutTaskItem,
+    pieceW: number,
+    pieceH: number,
+    stripId: string
+  ) => void;
+  onSendToBufferWithMeta: (
+    task: FabricCutTaskItem,
+    stripIndex: number,
+    xMm: number,
+    pieceW: number,
+    pieceH: number
+  ) => void;
+  onToggleRotate?: (taskId: string) => void;
+  onInsertStrip: (targetIndex: number, position: 'before' | 'after') => void;
+  onDeleteEmptyStrip: (stripIndex: number) => void;
+  onOpenEditDefect: (defect: FabricDefectZone) => void;
+  onRemoveDefect: (id: string) => void;
+}
+
+export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
+  svgRef,
+  rollWidthMm,
+  totalSchematicHeight,
+  trimLeft,
+  trimRight,
+  rulerTicks,
+  strips,
+  defects,
+  canEditLayout,
+  isReadOnly,
+  isDefectMode,
+  maxRollLengthMm,
+  dragState,
+  drawingRect,
+  hoveredSwapTarget,
+  hoveredInsertGapIndex,
+  activeHoverStripInfo,
+  onSvgPointerDown,
+  onSvgPointerMove,
+  onSvgPointerUp,
+  onStartDrag,
+  onSendToBufferWithMeta,
+  onToggleRotate,
+  onInsertStrip,
+  onDeleteEmptyStrip,
+  onOpenEditDefect,
+  onRemoveDefect,
+}) => {
+  return (
+    <svg
+      ref={svgRef}
+      viewBox={`-${LEFT_SIDEBAR_WIDTH} -50 ${rollWidthMm + LEFT_SIDEBAR_WIDTH} ${
+        totalSchematicHeight + 50
+      }`}
+      onPointerDown={onSvgPointerDown}
+      onPointerMove={onSvgPointerMove}
+      onPointerUp={onSvgPointerUp}
+      className={`w-full h-auto select-none ${
+        isDefectMode
+          ? 'cursor-crosshair'
+          : dragState
+          ? 'cursor-grabbing'
+          : 'cursor-default'
+      }`}
+    >
+      <defs>
+        <pattern
+          id="diagHatch"
+          width="10"
+          height="10"
+          patternTransform="rotate(45 0 0)"
+          patternUnits="userSpaceOnUse"
+        >
+          <line
+            x1="0"
+            y1="0"
+            x2="0"
+            y2="10"
+            stroke="#f59e0b"
+            strokeWidth="1.5"
+            opacity="0.4"
+          />
+        </pattern>
+        <pattern
+          id="wasteHatch"
+          width="6"
+          height="6"
+          patternTransform="rotate(45 0 0)"
+          patternUnits="userSpaceOnUse"
+        >
+          <line
+            x1="0"
+            y1="0"
+            x2="0"
+            y2="6"
+            stroke="#ef4444"
+            strokeWidth="1"
+            opacity="0.35"
+          />
+        </pattern>
+        <pattern
+          id="stepCutHatch"
+          width="8"
+          height="8"
+          patternTransform="rotate(45 0 0)"
+          patternUnits="userSpaceOnUse"
+        >
+          <line
+            x1="0"
+            y1="0"
+            x2="0"
+            y2="8"
+            stroke="#94a3b8"
+            strokeWidth="1"
+            opacity="0.25"
+          />
+        </pattern>
+      </defs>
+
+      <rect
+        x="0"
+        y="-45"
+        width={rollWidthMm}
+        height="35"
+        fill="#0f172a"
+        stroke="#334155"
+        strokeWidth="1.5"
+      />
+      {rulerTicks.map((x) => {
+        const isMajor = x % 500 === 0;
+        return (
+          <g key={`ruler-${x}`}>
+            <line
+              x1={x}
+              y1={isMajor ? -45 : -35}
+              x2={x}
+              y2="-10"
+              stroke={isMajor ? '#94a3b8' : '#475569'}
+              strokeWidth={isMajor ? 2.5 : 1.2}
+            />
+            {isMajor && (
+              <text
+                x={x + 6}
+                y="-22"
+                fill="#cbd5e1"
+                fontSize="24"
+                fontFamily="monospace"
+                fontWeight="900"
+              >
+                {x}
+              </text>
+            )}
+          </g>
+        );
+      })}
+
+      <rect
+        x={-LEFT_SIDEBAR_WIDTH + 4}
+        y="-45"
+        width={LEFT_SIDEBAR_WIDTH - 8}
+        height="35"
+        rx="6"
+        fill="#0f172a"
+        stroke="#334155"
+        strokeWidth="1.5"
+      />
+      <text
+        x={-LEFT_SIDEBAR_WIDTH / 2}
+        y="-22"
+        fill="#94a3b8"
+        fontSize="14"
+        fontWeight="900"
+        textAnchor="middle"
+      >
+        ↕ СМУГА
+      </text>
+
+      <rect
+        x="0"
+        y="0"
+        width={trimLeft}
+        height={totalSchematicHeight}
+        fill="url(#wasteHatch)"
+      />
+      <rect
+        x={rollWidthMm - trimRight}
+        y="0"
+        width={trimRight}
+        height={totalSchematicHeight}
+        fill="url(#wasteHatch)"
+      />
+
+      {canEditLayout && hoveredInsertGapIndex === 0 && (
+        <g className="pointer-events-none animate-pulse">
+          <rect
+            x={trimLeft}
+            y={-38}
+            width={rollWidthMm - trimLeft - trimRight}
+            height="32"
+            rx="8"
+            fill="#0284c7"
+            fillOpacity="0.9"
+            stroke="#38bdf8"
+            strokeWidth="3"
+          />
+          <text
+            x={rollWidthMm / 2}
+            y={-17}
+            fill="#ffffff"
+            fontSize="15"
+            fontWeight="900"
+            fontFamily="sans-serif"
+            textAnchor="middle"
+          >
+            ➕ ВІДПУСТІТЬ, ЩОБ СТВОРИТИ СМУГУ №1 (НА ПОЧАТКУ РУЛОНУ)
+          </text>
+        </g>
+      )}
+
+      {strips.map((strip, sIdx) => {
+        const isFinished = strip.isFullyCut;
+        const isHovered = activeHoverStripInfo?.stripId === strip.id;
+        const canDrop = activeHoverStripInfo?.fits;
+        const stripBottom = strip.yMm + strip.heightMm;
+        const stripDefects = defects.filter((d) => {
+          const defTop = d.absoluteYMm ?? strip.yMm + d.yMm;
+          const defBottom = defTop + d.heightMm;
+          return defTop < stripBottom && defBottom > strip.yMm;
+        });
+
+        const badgeW = 56;
+        const badgeH = 200;
+        const badgeX = -LEFT_SIDEBAR_WIDTH + (LEFT_SIDEBAR_WIDTH - badgeW) / 2;
+        const badgeY = strip.schematicY + (strip.schematicHeight - badgeH) / 2;
+        const centerX = badgeX + badgeW / 2;
+        const centerY = badgeY + badgeH / 2;
+
+        return (
+          <g key={strip.id}>
+            <g className="pointer-events-none select-none">
+              <rect
+                x={badgeX}
+                y={badgeY}
+                width={badgeW}
+                height={badgeH}
+                rx="10"
+                fill="#0b1329"
+                stroke={isFinished ? '#059669' : '#38bdf8'}
+                strokeWidth="2.5"
+              />
+              <text
+                x={centerX}
+                y={centerY}
+                textAnchor="middle"
+                dominantBaseline="central"
+                transform={`rotate(-90, ${centerX}, ${centerY})`}
+                fontFamily="monospace"
+                fontWeight="900"
+              >
+                <tspan fill={isFinished ? '#34d399' : '#38bdf8'} fontSize="16">
+                  СМУГА №{strip.index} ❘{' '}
+                </tspan>
+                <tspan fill="#fde047" fontSize="26">
+                  {strip.heightMm} мм
+                </tspan>
+              </text>
+            </g>
+
+            <rect
+              x="0"
+              y={strip.schematicY}
+              width={rollWidthMm}
+              height={strip.schematicHeight}
+              fill={isFinished ? '#064e3b12' : '#0f172a50'}
+              stroke={
+                isHovered
+                  ? canDrop
+                    ? '#10b981'
+                    : '#ef4444'
+                  : isFinished
+                  ? '#059669'
+                  : '#334155'
+              }
+              strokeWidth={isHovered ? '3.5' : '1.8'}
+              strokeDasharray={isFinished ? 'none' : '4 4'}
+            />
+
+            {canEditLayout && (
+              <g className="cursor-pointer">
+                <rect
+                  x={badgeX}
+                  y={badgeY - 14}
+                  width={badgeW}
+                  height="18"
+                  rx="4"
+                  fill="#0f172a"
+                  stroke="#38bdf8"
+                  strokeWidth="1"
+                  className="hover:fill-sky-800 transition-colors"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onInsertStrip(strip.index, 'before');
+                  }}
+                />
+                <text
+                  x={centerX}
+                  y={badgeY - 2}
+                  fill="#38bdf8"
+                  fontSize="11"
+                  fontWeight="900"
+                  textAnchor="middle"
+                  className="pointer-events-none"
+                >
+                  + ↑
+                </text>
+
+                <rect
+                  x={badgeX}
+                  y={badgeY + badgeH - 4}
+                  width={badgeW}
+                  height="18"
+                  rx="4"
+                  fill="#0f172a"
+                  stroke="#38bdf8"
+                  strokeWidth="1"
+                  className="hover:fill-sky-800 transition-colors"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onInsertStrip(strip.index, 'after');
+                  }}
+                />
+                <text
+                  x={centerX}
+                  y={badgeY + badgeH + 9}
+                  fill="#38bdf8"
+                  fontSize="11"
+                  fontWeight="900"
+                  textAnchor="middle"
+                  className="pointer-events-none"
+                >
+                  + ↓
+                </text>
+              </g>
+            )}
+
+            {strip.remnants.map((rem: CutRemnantZone, rIdx: number) => {
+              const isScrap = rem.isScrap;
+              return (
+                <g
+                  key={`rem-${strip.id}-${rIdx}`}
+                  className="pointer-events-none select-none"
+                >
+                  <rect
+                    x={rem.xMm}
+                    y={strip.schematicY}
+                    width={rem.widthMm}
+                    height={strip.schematicHeight}
+                    fill={isScrap ? 'url(#wasteHatch)' : 'url(#diagHatch)'}
+                    stroke={isScrap ? '#ef4444' : '#f59e0b'}
+                    strokeWidth={isScrap ? '1.5' : '2'}
+                    pointerEvents="none"
+                  />
+                  <text
+                    x={rem.xMm + rem.widthMm / 2}
+                    y={strip.schematicY + strip.schematicHeight / 2}
+                    fill={isScrap ? '#fca5a5' : '#fef08a'}
+                    fontSize={rem.widthMm < 130 ? '14' : '24'}
+                    fontWeight="900"
+                    fontFamily="monospace"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    pointerEvents="none"
+                  >
+                    {rem.label}
+                  </text>
+                </g>
+              );
+            })}
+
+            {strip.pieces.length === 0 &&
+              !strip.isTechnical &&
+              !strip.isTechnicalDefectStrip &&
+              stripDefects.length === 0 && (
+                <g>
+                  <rect
+                    x={trimLeft}
+                    y={strip.schematicY + 8}
+                    width={rollWidthMm - trimLeft - trimRight}
+                    height={strip.schematicHeight - 16}
+                    rx="14"
+                    fill="#0b1329"
+                    fillOpacity="0.75"
+                    stroke="#38bdf8"
+                    strokeWidth="2"
+                    strokeDasharray="8 6"
+                    className="pointer-events-none"
+                  />
+                  <text
+                    x={rollWidthMm / 2}
+                    y={strip.schematicY + 70}
+                    fill="#cbd5e1"
+                    fontSize="22"
+                    fontWeight="bold"
+                    fontFamily="sans-serif"
+                    textAnchor="middle"
+                    className="pointer-events-none"
+                  >
+                    📭 Смуга №{strip.index} спорожніла (Висота: {strip.heightMm} мм)
+                  </text>
+                  {canEditLayout && (
+                    <g
+                      className="cursor-pointer group"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteEmptyStrip(strip.index);
+                      }}
+                    >
+                      <rect
+                        x={rollWidthMm / 2 - 160}
+                        y={strip.schematicY + 115}
+                        width="320"
+                        height="52"
+                        rx="14"
+                        fill="#881337"
+                        stroke="#f43f5e"
+                        strokeWidth="2"
+                        className="group-hover:fill-rose-700 transition-colors shadow-lg"
+                      />
+                      <text
+                        x={rollWidthMm / 2}
+                        y={strip.schematicY + 147}
+                        fill="#ffffff"
+                        fontSize="17"
+                        fontWeight="900"
+                        fontFamily="sans-serif"
+                        textAnchor="middle"
+                        className="pointer-events-none"
+                      >
+                        🗑️ ВИДАЛИТИ ПОРОЖНЮ СМУГУ №{strip.index}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              )}
+
+            {stripDefects.map((d) => {
+              const scaleY =
+                strip.schematicHeight / Math.max(strip.heightMm, 150);
+              const defAbsTop = d.absoluteYMm ?? strip.yMm + d.yMm;
+              const defAbsBottom = defAbsTop + d.heightMm;
+
+              const segTopMm = Math.max(strip.yMm, defAbsTop);
+              const segBottomMm = Math.min(
+                strip.yMm + strip.heightMm,
+                defAbsBottom
+              );
+              const segHeightMm = Math.max(20, segBottomMm - segTopMm);
+
+              const localOffsetMm = segTopMm - strip.yMm;
+              const visualY = strip.schematicY + localOffsetMm * scaleY;
+              const visualH = Math.max(26, segHeightMm * scaleY);
+
+              const defectX = d.isFullWidth ? trimLeft : d.xMm;
+              const defectW = d.isFullWidth
+                ? rollWidthMm - trimLeft - trimRight
+                : d.widthMm;
+
+              return (
+                <g
+                  key={`${d.id}_strip_${strip.index}`}
+                  className="cursor-pointer group"
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    onOpenEditDefect(d);
+                  }}
+                >
+                  <rect
+                    x={defectX}
+                    y={visualY}
+                    width={defectW}
+                    height={visualH}
+                    fill="#ef4444"
+                    fillOpacity="0.65"
+                    stroke="#ef4444"
+                    strokeWidth="2.5"
+                    strokeDasharray="6 3"
+                    rx="6"
+                  />
+                  <text
+                    x={defectX + 10}
+                    y={visualY + Math.min(18, visualH / 2 + 5)}
+                    fill="#ffffff"
+                    fontSize="15"
+                    fontWeight="900"
+                    fontFamily="monospace"
+                    className="pointer-events-none"
+                  >
+                    ⚠️ БРАК {defectW}×{d.heightMm} мм{' '}
+                    {d.strategy ? `[${d.strategy}]` : ''}
+                  </text>
+
+                  {canEditLayout && (
+                    <g
+                      className="cursor-pointer hover:opacity-90"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveDefect(d.id);
+                      }}
+                    >
+                      <rect
+                        x={defectX + defectW - 32}
+                        y={visualY + 3}
+                        width="28"
+                        height="24"
+                        rx="6"
+                        fill="#b91c1c"
+                      />
+                      <text
+                        x={defectX + defectW - 18}
+                        y={visualY + 19}
+                        fill="#ffffff"
+                        fontSize="15"
+                        fontWeight="900"
+                        textAnchor="middle"
+                        className="pointer-events-none"
+                      >
+                        ✕
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+
+            {strip.pieces.map((piece: CutStripPiece) => {
+              const isCut = piece.task.isCut;
+              const isSubmittedToBas = Boolean(
+                (piece.task as any).isSubmittedToBas
+              );
+              const isPieceLocked = isCut || isSubmittedToBas;
+              const plisseSideMm = piece.task.plisseStepMm || 0;
+              const plisseFolds =
+                plisseSideMm > 0
+                  ? Math.ceil(piece.heightMm / (plisseSideMm * 2) - 1e-9)
+                  : piece.task.plisseFoldsCount || 0;
+
+              const isUrgent = Boolean(piece.task.isUrgent);
+              const isBeingDragged = dragState?.task.id === piece.task.id;
+              const isTargetForSwap =
+                hoveredSwapTarget?.piece.task.id === piece.task.id;
+              const clientDocNum = getPrimaryOrderNumber(piece.task);
+              const clientName = piece.task.customerName || 'Покупець';
+
+              const orderedW = piece.task.orderWidthMm || piece.widthMm;
+              const orderedH = piece.task.orderHeightMm || piece.heightMm;
+
+              const isWide = piece.widthMm >= 620;
+              const isNarrow = piece.widthMm < 280;
+              const isMedium = !isWide && !isNarrow;
+
+              const passportWidth = isWide
+                ? Math.min(360, Math.floor(piece.widthMm * 0.42))
+                : piece.widthMm;
+              const cutBlockX = piece.xMm + passportWidth + 12;
+              const cutBlockW = Math.max(
+                160,
+                piece.widthMm - passportWidth - 24
+              );
+
+              const stepDiffHeight = strip.schematicHeight - piece.visualHeight;
+
+              return (
+                <g
+                  key={piece.task.id}
+                  style={{ pointerEvents: isDefectMode ? 'none' : undefined }}
+                  onPointerDown={(e) => {
+                    if (isPieceLocked || isDefectMode) return;
+                    onStartDrag(
+                      e,
+                      piece.task,
+                      piece.widthMm,
+                      piece.heightMm,
+                      strip.id
+                    );
+                  }}
+                  onDoubleClick={(e) => {
+                    if (isPieceLocked || isReadOnly) return;
+                    e.stopPropagation();
+                    onSendToBufferWithMeta(
+                      piece.task,
+                      strip.index,
+                      piece.xMm,
+                      piece.widthMm,
+                      piece.heightMm
+                    );
+                  }}
+                  className={
+                    isPieceLocked
+                      ? 'cursor-default select-none'
+                      : 'cursor-grab active:cursor-grabbing select-none'
+                  }
+                  opacity={isBeingDragged ? 0.25 : 1}
+                >
+                  <rect
+                    x={piece.xMm}
+                    y={strip.schematicY}
+                    width={piece.widthMm}
+                    height={piece.visualHeight}
+                    rx="10"
+                    fill={
+                      isTargetForSwap
+                        ? '#78350f'
+                        : isPieceLocked
+                        ? '#064e3b'
+                        : isUrgent
+                        ? '#3f0c0c'
+                        : '#151f32'
+                    }
+                    stroke={
+                      isTargetForSwap
+                        ? '#f59e0b'
+                        : isPieceLocked
+                        ? '#10b981'
+                        : isUrgent
+                        ? '#ef4444'
+                        : '#334155'
+                    }
+                    strokeWidth={
+                      isTargetForSwap ? '4' : isUrgent ? '3.5' : '2.5'
+                    }
+                  />
+
+                  {piece.heightDeltaMm > 0 && (
+                    <g>
+                      <rect
+                        x={piece.xMm}
+                        y={strip.schematicY + piece.visualHeight}
+                        width={piece.widthMm}
+                        height={stepDiffHeight}
+                        fill="url(#stepCutHatch)"
+                        stroke="#475569"
+                        strokeWidth="1"
+                        strokeDasharray="4 4"
+                      />
+                      <text
+                        x={piece.xMm + piece.widthMm / 2}
+                        y={
+                          strip.schematicY +
+                          piece.visualHeight +
+                          stepDiffHeight / 2
+                        }
+                        fill="#cbd5e1"
+                        fontSize={Math.max(12, Math.min(18, stepDiffHeight - 6))}
+                        fontWeight="bold"
+                        fontFamily="monospace"
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                      >
+                        −{piece.heightDeltaMm} мм різниця
+                      </text>
+                    </g>
+                  )}
+
+                  {isWide && (
+                    <>
+                      <g>
+                        <rect
+                          x={piece.xMm + 8}
+                          y={strip.schematicY + 8}
+                          width={passportWidth - 8}
+                          height={piece.visualHeight - 16}
+                          rx="8"
+                          fill={isUrgent ? '#2a0808' : '#0b1329'}
+                          fillOpacity="0.85"
+                          stroke={isUrgent ? '#ef4444' : '#1e293b'}
+                          strokeWidth={isUrgent ? '2' : '1.5'}
+                        />
+                        <text
+                          x={piece.xMm + 20}
+                          y={strip.schematicY + 44}
+                          fill={
+                            isTargetForSwap
+                              ? '#fef08a'
+                              : isUrgent
+                              ? '#fca5a5'
+                              : '#ffffff'
+                          }
+                          fontSize="28"
+                          fontWeight="900"
+                          fontFamily="monospace"
+                        >
+                          ЗК: #{clientDocNum}
+                        </text>
+                        <text
+                          x={piece.xMm + 20}
+                          y={strip.schematicY + 80}
+                          fill="#38bdf8"
+                          fontSize="20"
+                          fontWeight="bold"
+                        >
+                          👤 {clientName}
+                        </text>
+                        <text
+                          x={piece.xMm + 20}
+                          y={strip.schematicY + 116}
+                          fill="#94a3b8"
+                          fontSize="18"
+                          fontWeight="bold"
+                        >
+                          🏷️ {piece.task.productName}
+                        </text>
+                      </g>
+
+                      <g>
+                        <rect
+                          x={cutBlockX}
+                          y={strip.schematicY + 8}
+                          width={cutBlockW}
+                          height={piece.visualHeight - 16}
+                          rx="10"
+                          fill="#0f172a"
+                          stroke={isPieceLocked ? '#059669' : '#38bdf8'}
+                          strokeWidth="2"
+                        />
+                        <text
+                          x={cutBlockX + cutBlockW / 2}
+                          y={strip.schematicY + 80}
+                          fill="#fde047"
+                          fontSize="28"
+                          fontWeight="900"
+                          fontFamily="monospace"
+                          textAnchor="middle"
+                        >
+                          🪟 Виріб: {orderedW} × {orderedH} мм
+                        </text>
+                        <text
+                          x={cutBlockX + cutBlockW / 2}
+                          y={strip.schematicY + 145}
+                          fill={isPieceLocked ? '#a7f3d0' : '#ffffff'}
+                          fontSize="48"
+                          fontWeight="900"
+                          fontFamily="monospace"
+                          textAnchor="middle"
+                        >
+                          {plisseFolds > 0 ? (
+                            <>
+                              ✂️ Ш: {piece.widthMm} мм ❘ 🪗 {plisseFolds} скл.
+                              <tspan fontSize="20" fill="#34d399">
+                                {' '}
+                                ({plisseSideMm}+{plisseSideMm})
+                              </tspan>
+                            </>
+                          ) : (
+                            <>
+                              ✂️ {piece.widthMm} × {piece.heightMm}
+                              <tspan fontSize="24" fill="#94a3b8">
+                                {' '}
+                                мм
+                              </tspan>
+                            </>
+                          )}
+                        </text>
+                      </g>
+
+                      {!isPieceLocked && (
+                        <>
+                          <rect
+                            x={piece.xMm + piece.widthMm - 170}
+                            y={strip.schematicY + 14}
+                            width="38"
+                            height="32"
+                            rx="6"
+                            fill="#1e293b"
+                            stroke="#334155"
+                            strokeWidth="1.5"
+                            className="cursor-pointer hover:fill-amber-600"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSendToBufferWithMeta(
+                                piece.task,
+                                strip.index,
+                                piece.xMm,
+                                piece.widthMm,
+                                piece.heightMm
+                              );
+                            }}
+                          />
+                          <text
+                            x={piece.xMm + piece.widthMm - 151}
+                            y={strip.schematicY + 36}
+                            fill="#fef08a"
+                            fontSize="17"
+                            textAnchor="middle"
+                            className="pointer-events-none"
+                          >
+                            ⏳
+                          </text>
+                        </>
+                      )}
+
+                      {piece.task.allowRotation &&
+                        canEditLayout &&
+                        !isPieceLocked && (
+                          <>
+                            <rect
+                              x={piece.xMm + piece.widthMm - 215}
+                              y={strip.schematicY + 14}
+                              width="38"
+                              height="32"
+                              rx="6"
+                              fill="#0369a1"
+                              stroke="#38bdf8"
+                              strokeWidth="1.5"
+                              className="cursor-pointer hover:fill-sky-500"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (onToggleRotate)
+                                  onToggleRotate(piece.task.id);
+                              }}
+                            />
+                            <text
+                              x={piece.xMm + piece.widthMm - 196}
+                              y={strip.schematicY + 36}
+                              fill="#ffffff"
+                              fontSize="16"
+                              textAnchor="middle"
+                              className="pointer-events-none"
+                            >
+                              🔄
+                            </text>
+                          </>
+                        )}
+
+                      <rect
+                        x={piece.xMm + piece.widthMm - 124}
+                        y={strip.schematicY + 14}
+                        width="114"
+                        height="32"
+                        rx="6"
+                        fill={isPieceLocked ? '#059669' : '#1e293b'}
+                        stroke={isPieceLocked ? '#10b981' : '#334155'}
+                        strokeWidth="1.5"
+                      />
+                      <text
+                        x={piece.xMm + piece.widthMm - 67}
+                        y={strip.schematicY + 35}
+                        fill="#ffffff"
+                        fontSize="14"
+                        fontWeight="900"
+                        textAnchor="middle"
+                      >
+                        {isPieceLocked ? '✓ ПОРІЗАНО' : 'У ЧЕРЗІ'}
+                      </text>
+                    </>
+                  )}
+
+                  {isMedium && (
+                    <g>
+                      <text
+                        x={piece.xMm + 14}
+                        y={strip.schematicY + 36}
+                        fill={
+                          isTargetForSwap
+                            ? '#fef08a'
+                            : isUrgent
+                            ? '#fca5a5'
+                            : '#ffffff'
+                        }
+                        fontSize="22"
+                        fontWeight="900"
+                        fontFamily="monospace"
+                      >
+                        ЗК: #{clientDocNum}
+                      </text>
+                      <text
+                        x={piece.xMm + 14}
+                        y={strip.schematicY + 62}
+                        fill="#38bdf8"
+                        fontSize="16"
+                        fontWeight="bold"
+                      >
+                        👤{' '}
+                        {clientName.length > 18
+                          ? `${clientName.substring(0, 18)}...`
+                          : clientName}
+                      </text>
+
+                      {!isPieceLocked && (
+                        <>
+                          <rect
+                            x={piece.xMm + piece.widthMm - 146}
+                            y={strip.schematicY + 12}
+                            width="34"
+                            height="30"
+                            rx="6"
+                            fill="#1e293b"
+                            stroke="#334155"
+                            strokeWidth="1.5"
+                            className="cursor-pointer hover:fill-amber-600"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSendToBufferWithMeta(
+                                piece.task,
+                                strip.index,
+                                piece.xMm,
+                                piece.widthMm,
+                                piece.heightMm
+                              );
+                            }}
+                          />
+                          <text
+                            x={piece.xMm + piece.widthMm - 129}
+                            y={strip.schematicY + 33}
+                            fill="#fef08a"
+                            fontSize="16"
+                            textAnchor="middle"
+                            className="pointer-events-none"
+                          >
+                            ⏳
+                          </text>
+                        </>
+                      )}
+
+                      <rect
+                        x={piece.xMm + piece.widthMm - 104}
+                        y={strip.schematicY + 12}
+                        width="94"
+                        height="30"
+                        rx="6"
+                        fill={isPieceLocked ? '#059669' : '#1e293b'}
+                        stroke={isPieceLocked ? '#10b981' : '#334155'}
+                        strokeWidth="1.5"
+                      />
+                      <text
+                        x={piece.xMm + piece.widthMm - 57}
+                        y={strip.schematicY + 32}
+                        fill="#ffffff"
+                        fontSize="13"
+                        fontWeight="900"
+                        textAnchor="middle"
+                      >
+                        {isPieceLocked ? '✓ ПОРІЗАНО' : 'У ЧЕРЗІ'}
+                      </text>
+
+                      <rect
+                        x={piece.xMm + 10}
+                        y={strip.schematicY + 74}
+                        width={piece.widthMm - 20}
+                        height="38"
+                        rx="8"
+                        fill="#0b1329"
+                        stroke="#1e293b"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={piece.xMm + 20}
+                        y={strip.schematicY + 100}
+                        fill="#fde047"
+                        fontSize="20"
+                        fontWeight="900"
+                        fontFamily="monospace"
+                      >
+                        🪟 Виріб: {orderedW} × {orderedH} мм
+                      </text>
+
+                      <text
+                        x={piece.xMm + piece.widthMm / 2}
+                        y={strip.schematicY + 165}
+                        fill={isPieceLocked ? '#a7f3d0' : '#ffffff'}
+                        fontSize={Math.min(
+                          48,
+                          Math.max(34, Math.floor(piece.widthMm / 11))
+                        )}
+                        fontWeight="900"
+                        fontFamily="monospace"
+                        textAnchor="middle"
+                      >
+                        {plisseFolds > 0 ? (
+                          <>
+                            ✂️ Ш: {piece.widthMm} мм ❘ 🪗 {plisseFolds} скл.
+                            <tspan fontSize="20" fill="#34d399">
+                              {' '}
+                              ({plisseSideMm}+{plisseSideMm})
+                            </tspan>
+                          </>
+                        ) : (
+                          <>
+                            ✂️ {piece.widthMm} × {piece.heightMm}
+                            <tspan fontSize="22" fill="#94a3b8">
+                              {' '}
+                              мм
+                            </tspan>
+                          </>
+                        )}
+                      </text>
+                    </g>
+                  )}
+
+                  {isNarrow && (
+                    <g>
+                      <g
+                        transform={`rotate(-90, ${
+                          piece.xMm + piece.widthMm / 2
+                        }, ${strip.schematicY + piece.visualHeight / 2})`}
+                      >
+                        <text
+                          x={piece.xMm + piece.widthMm / 2}
+                          y={strip.schematicY + piece.visualHeight / 2 - 14}
+                          fill="#ffffff"
+                          fontSize="26"
+                          fontWeight="900"
+                          fontFamily="monospace"
+                          textAnchor="middle"
+                        >
+                          {plisseFolds > 0 ? (
+                            <>
+                              ✂️ Ш: {piece.widthMm} мм ❘ 🪗 {plisseFolds} скл.
+                              <tspan fontSize="20" fill="#34d399">
+                                {' '}
+                                ({plisseSideMm}+{plisseSideMm})
+                              </tspan>
+                            </>
+                          ) : (
+                            <>
+                              ✂️ {piece.widthMm} × {piece.heightMm}
+                              <tspan fontSize="24" fill="#94a3b8">
+                                {' '}
+                                мм
+                              </tspan>
+                            </>
+                          )}
+                        </text>
+                        <text
+                          x={piece.xMm + piece.widthMm / 2}
+                          y={strip.schematicY + piece.visualHeight / 2 + 18}
+                          fill="#fde047"
+                          fontSize="18"
+                          fontWeight="900"
+                          fontFamily="monospace"
+                          textAnchor="middle"
+                        >
+                          🪟 {orderedW} × {orderedH} | #{clientDocNum}
+                        </text>
+                      </g>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+
+            <line
+              x1="0"
+              y1={strip.schematicY + strip.schematicHeight}
+              x2={rollWidthMm}
+              y2={strip.schematicY + strip.schematicHeight}
+              stroke={isFinished ? '#059669' : '#e11d48'}
+              strokeWidth="3.5"
+              strokeDasharray="8 4"
+            />
+
+            {maxRollLengthMm &&
+              strip.yMm + strip.heightMm > maxRollLengthMm && (
+                <g className="pointer-events-none">
+                  <rect
+                    x={0}
+                    y={strip.schematicY}
+                    width={rollWidthMm}
+                    height={strip.schematicHeight}
+                    fill="#ef4444"
+                    fillOpacity="0.12"
+                    stroke="#ef4444"
+                    strokeWidth="2"
+                    strokeDasharray="10 5"
+                  />
+                  <rect
+                    x={rollWidthMm / 2 - 190}
+                    y={strip.schematicY + 8}
+                    width="380"
+                    height="34"
+                    rx="8"
+                    fill="#b91c1c"
+                    stroke="#ffffff"
+                    strokeWidth="1.5"
+                  />
+                  <text
+                    x={rollWidthMm / 2}
+                    y={strip.schematicY + 31}
+                    fill="#ffffff"
+                    fontSize="16"
+                    fontWeight="900"
+                    fontFamily="monospace"
+                    textAnchor="middle"
+                  >
+                    🛑 ПЕРЕХОДИТЬ НА НАСТУПНИЙ РУЛОН
+                  </text>
+                </g>
+              )}
+
+            {canEditLayout &&
+              sIdx < strips.length - 1 &&
+              (() => {
+                const gapY = strip.schematicY + strip.schematicHeight;
+                const isHoveredGap = hoveredInsertGapIndex === sIdx + 1;
+
+                if (isHoveredGap) {
+                  return (
+                    <g
+                      key={`gap-active-${sIdx}`}
+                      className="pointer-events-none animate-pulse"
+                    >
+                      <rect
+                        x={trimLeft}
+                        y={gapY - 6}
+                        width={rollWidthMm - trimLeft - trimRight}
+                        height="42"
+                        rx="10"
+                        fill="#0284c7"
+                        fillOpacity="0.9"
+                        stroke="#38bdf8"
+                        strokeWidth="3"
+                      />
+                      <text
+                        x={rollWidthMm / 2}
+                        y={gapY + 20}
+                        fill="#ffffff"
+                        fontSize="15"
+                        fontWeight="900"
+                        fontFamily="sans-serif"
+                        textAnchor="middle"
+                      >
+                        ➕ ВІДПУСТІТЬ ДЛЯ ВКЛИНЕННЯ НОВОЇ СМУГИ МІЖ №
+                        {strip.index} ТА №{strip.index + 1}
+                      </text>
+                    </g>
+                  );
+                }
+
+                if (!dragState) {
+                  return (
+                    <g
+                      key={`gap-btn-${sIdx}`}
+                      className="cursor-pointer group"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInsertStrip(strip.index, 'after');
+                      }}
+                    >
+                      <line
+                        x1={trimLeft}
+                        y1={gapY + STRIP_GAP / 2}
+                        x2={rollWidthMm - trimRight}
+                        y2={gapY + STRIP_GAP / 2}
+                        stroke="#334155"
+                        strokeWidth="1"
+                        strokeDasharray="4 4"
+                      />
+                      <rect
+                        x={rollWidthMm / 2 - 140}
+                        y={gapY + STRIP_GAP / 2 - 12}
+                        width="280"
+                        height="24"
+                        rx="12"
+                        fill="#0f172a"
+                        stroke="#334155"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={rollWidthMm / 2}
+                        y={gapY + STRIP_GAP / 2 + 4}
+                        fill="#94a3b8"
+                        fontSize="11"
+                        fontWeight="bold"
+                        textAnchor="middle"
+                        className="pointer-events-none"
+                      >
+                        ➕ Вставити смугу між №{strip.index} та №
+                        {strip.index + 1}
+                      </text>
+                    </g>
+                  );
+                }
+
+                return null;
+              })()}
+          </g>
+        );
+      })}
+
+      {canEditLayout &&
+        strips.length > 0 &&
+        hoveredInsertGapIndex === strips.length &&
+        (() => {
+          const lastStrip = strips[strips.length - 1];
+          const endY = lastStrip.schematicY + lastStrip.schematicHeight + 6;
+          return (
+            <g className="pointer-events-none animate-pulse">
+              <rect
+                x={trimLeft}
+                y={endY}
+                width={rollWidthMm - trimLeft - trimRight}
+                height="40"
+                rx="10"
+                fill="#0284c7"
+                fillOpacity="0.9"
+                stroke="#38bdf8"
+                strokeWidth="3"
+              />
+              <text
+                x={rollWidthMm / 2}
+                y={endY + 25}
+                fill="#ffffff"
+                fontSize="15"
+                fontWeight="900"
+                fontFamily="sans-serif"
+                textAnchor="middle"
+              >
+                ➕ ВІДПУСТІТЬ, ЩОБ ДОДАТИ СМУГУ В КІНЦІ РУЛОНУ
+              </text>
+            </g>
+          );
+        })()}
+
+      {drawingRect && (
+        <rect
+          x={Math.min(drawingRect.startX, drawingRect.currX)}
+          y={Math.min(drawingRect.startY, drawingRect.currY)}
+          width={Math.abs(drawingRect.currX - drawingRect.startX)}
+          height={Math.abs(drawingRect.currY - drawingRect.startY)}
+          fill="#ef4444"
+          fillOpacity="0.45"
+          stroke="#ffffff"
+          strokeWidth="2.5"
+          strokeDasharray="5 3"
+        />
+      )}
+
+      {dragState &&
+        (() => {
+          const isSwap = Boolean(hoveredSwapTarget);
+          const isInsertGap = hoveredInsertGapIndex !== null;
+          const hasHover = Boolean(activeHoverStripInfo);
+          const fits = activeHoverStripInfo?.fits;
+
+          let bgColor = '#0284c7';
+          let statusText = `#${getPrimaryOrderNumber(dragState.task)}`;
+          let subStatus = `Різ: ${dragState.pieceW} × ${dragState.pieceH} мм`;
+
+          if (isInsertGap) {
+            bgColor = '#0284c7';
+            statusText = `➕ НОВИЙ РЯД (СМУГА №${hoveredInsertGapIndex + 1})`;
+            subStatus = `Відпустіть для створення окремої смуги`;
+          } else if (isSwap && hoveredSwapTarget) {
+            bgColor = '#d97706';
+            statusText = `⇄ ЗАМІНА З #${getPrimaryOrderNumber(hoveredSwapTarget.piece.task)}`;
+            subStatus = `Поміняти місцями (${dragState.pieceW}×${dragState.pieceH} мм)`;
+          } else if (hasHover && activeHoverStripInfo) {
+            if (fits) {
+              bgColor = '#059669';
+              statusText = `✓ ВМІЩАЄТЬСЯ (+${activeHoverStripInfo.remainingAfterDrop} мм)`;
+              subStatus = `Різ: ${dragState.pieceW}×${dragState.pieceH} мм (${activeHoverStripInfo.zoneName})`;
+            } else {
+              bgColor = '#dc2626';
+              statusText = `🚫 НЕ ВЛАЗИТЬ (дефіцит: -${activeHoverStripInfo.deficit} мм)`;
+              subStatus = `Різ: ${dragState.pieceW}×${dragState.pieceH} мм (${activeHoverStripInfo.zoneName})`;
+            }
+          }
+
+          const orderedW = dragState.task.orderWidthMm || dragState.pieceW;
+          const orderedH = dragState.task.orderHeightMm || dragState.pieceH;
+          const phantomHeight = 155;
+
+          return (
+            <g
+              transform={`translate(${
+                dragState.currentSvgX - dragState.pieceW / 2
+              }, ${dragState.currentSvgY - phantomHeight / 2})`}
+              className="pointer-events-none select-none"
+              opacity="0.88"
+            >
+              <rect
+                width={dragState.pieceW}
+                height={phantomHeight}
+                rx="12"
+                fill={bgColor}
+                stroke="#ffffff"
+                strokeWidth={isInsertGap ? '4' : '3'}
+                strokeDasharray={isInsertGap ? '8 4' : 'none'}
+              />
+              <text
+                x={dragState.pieceW / 2}
+                y="32"
+                fill="#ffffff"
+                fontSize="20"
+                fontWeight="900"
+                fontFamily="monospace"
+                textAnchor="middle"
+              >
+                {statusText}
+              </text>
+              <text
+                x={dragState.pieceW / 2}
+                y="70"
+                fill="#fef08a"
+                fontSize="22"
+                fontWeight="bold"
+                fontFamily="monospace"
+                textAnchor="middle"
+              >
+                Виріб: {orderedW} × {orderedH} мм
+              </text>
+              <text
+                x={dragState.pieceW / 2}
+                y="112"
+                fill="#ffffff"
+                fontSize="36"
+                fontWeight="900"
+                fontFamily="monospace"
+                textAnchor="middle"
+              >
+                ✂️ {dragState.pieceW} × {dragState.pieceH} мм
+              </text>
+              <text
+                x={dragState.pieceW / 2}
+                y="138"
+                fill="#f1f5f9"
+                fontSize="15"
+                fontWeight="bold"
+                textAnchor="middle"
+              >
+                {subStatus}
+              </text>
+            </g>
+          );
+        })()}
+    </svg>
+  );
+};
+</file>
+
+<file path="src/components/cutter/canvas/DefectModal.tsx">
+import React, { useState, useEffect } from 'react';
+
+export type DefectStrategy = 'bypass' | 'extend' | 'defect_strip';
+
+export interface PendingDefectData {
+  id?: string; // Якщо є id — це редагування існуючого дефекту
+  stripIndex: number;
+  xMm: number;
+  absoluteYMm?: number;
+  yMm: number;
+  widthMm: number;
+  heightMm: number;
+  reason: string;
+  isFullWidth: boolean;
+  strategy: DefectStrategy;
+  excessHeightMm?: number;
+}
+
+interface DefectModalProps {
+  pendingDefect: PendingDefectData | null;
+  rollWidthMm: number;
+  trimLeft: number;
+  trimRight: number;
+  maxAllowedExtensionMm?: number;
+  onChange: (updated: PendingDefectData) => void;
+  onClose: () => void;
+  onConfirm: () => void;
+}
+
+export const DefectModal: React.FC<DefectModalProps> = ({
+  pendingDefect,
+  rollWidthMm,
+  trimLeft,
+  trimRight,
+  maxAllowedExtensionMm = 400,
+  onChange,
+  onClose,
+  onConfirm,
+}) => {
+  if (!pendingDefect) return null;
+
+  const usableW = rollWidthMm - trimLeft - trimRight;
+  const excess = pendingDefect.excessHeightMm ?? 0;
+  const isEditing = Boolean(pendingDefect.id);
+
+  const [selectedStrategy, setSelectedStrategy] = useState<DefectStrategy>(
+    pendingDefect.strategy || (pendingDefect.isFullWidth ? 'defect_strip' : 'bypass')
+  );
+
+  useEffect(() => {
+    if (pendingDefect.strategy) {
+      setSelectedStrategy(pendingDefect.strategy);
+    }
+  }, [pendingDefect.strategy]);
+
+  const handleSelectStrategy = (strat: DefectStrategy) => {
+    setSelectedStrategy(strat);
+    onChange({
+      ...pendingDefect,
+      strategy: strat,
+      isFullWidth: strat === 'defect_strip' && pendingDefect.widthMm >= usableW * 0.8,
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4 select-none animate-fadeIn">
+      <div className="bg-slate-900 border-2 border-red-500/80 rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+        <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xl">📍</span>
+            <h3 className="text-base font-black text-white">
+              {isEditing
+                ? `Редагування браку в смузі №${pendingDefect.stripIndex}`
+                : `Фіксація браку в смузі №${pendingDefect.stripIndex}`}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Геометричні параметри */}
+        <div className="grid grid-cols-2 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1 font-semibold">Відступ зліва (X, мм):</label>
+            <input
+              type="number"
+              value={pendingDefect.xMm}
+              onChange={(e) =>
+                onChange({ ...pendingDefect, xMm: Number(e.target.value) || 0 })
+              }
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 font-mono text-white focus:outline-none focus:border-red-500"
+            />
+          </div>
+
+          <div>
+            <label className="text-slate-400 block mb-1 font-semibold">Відступ від різу (Y, мм):</label>
+            <input
+              type="number"
+              value={pendingDefect.yMm}
+              onChange={(e) =>
+                onChange({ ...pendingDefect, yMm: Number(e.target.value) || 0 })
+              }
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 font-mono text-white focus:outline-none focus:border-red-500"
+            />
+          </div>
+
+          <div>
+            <label className="text-slate-400 block mb-1 font-semibold">Ширина браку (W, мм):</label>
+            <input
+              type="number"
+              value={pendingDefect.widthMm}
+              onChange={(e) =>
+                onChange({ ...pendingDefect, widthMm: Number(e.target.value) || 10 })
+              }
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 font-mono text-white focus:outline-none focus:border-red-500"
+            />
+          </div>
+
+          <div>
+            <label className="text-slate-400 block mb-1 font-semibold">Довжина браку (H, мм):</label>
+            <input
+              type="number"
+              value={pendingDefect.heightMm}
+              onChange={(e) =>
+                onChange({ ...pendingDefect, heightMm: Number(e.target.value) || 10 })
+              }
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 font-mono text-white focus:outline-none focus:border-red-500"
+            />
+          </div>
+        </div>
+
+        {/* 3 ТЕХНОЛОГІЧНІ СЦЕНАРІЇ */}
+        <div className="space-y-2 pt-1 border-t border-slate-800">
+          <label className="text-xs font-bold text-slate-300 block">
+            Оберіть сценарій проходження дефекту:
+          </label>
+
+          <div className="grid grid-cols-1 gap-2">
+            {/* Сценарій 1 */}
+            <button
+              type="button"
+              onClick={() => handleSelectStrategy('bypass')}
+              className={`p-3 rounded-xl border text-left text-xs transition-all flex items-start justify-between gap-2 cursor-pointer ${
+                selectedStrategy === 'bypass'
+                  ? 'bg-sky-950/60 border-sky-500 text-white shadow-md'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+              }`}
+            >
+              <div>
+                <span className="font-bold block text-sky-300">1. 🔄 Обійти дефект (Створити кишені на смугах)</span>
+                <span className="text-[10px] text-slate-400 mt-0.5 block leading-tight">
+                  Деталі розсуваються вліво та вправо від браку. Деталі, що не вміщаються в кишені, летять у Буфер. Довжина рулону не збільшується.
+                </span>
+              </div>
+              <span className="text-xs font-mono font-bold">{selectedStrategy === 'bypass' ? '✓' : ''}</span>
+            </button>
+
+            {/* Сценарій 2 */}
+            <button
+              type="button"
+              onClick={() => handleSelectStrategy('extend')}
+              className={`p-3 rounded-xl border text-left text-xs transition-all flex items-start justify-between gap-2 cursor-pointer ${
+                selectedStrategy === 'extend'
+                  ? 'bg-amber-950/60 border-amber-500 text-white shadow-md'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+              }`}
+            >
+              <div>
+                <span className="font-bold block text-amber-300">
+                  2. 📏 Додати до висоти смуги ({excess > 0 ? `+${excess} мм` : 'Невелике подовження'})
+                </span>
+                <span className="text-[10px] text-slate-400 mt-0.5 block leading-tight">
+                  Подовжує смугу на всю висоту дефекту з утворенням сходинки підрізки.
+                  {excess > maxAllowedExtensionMm && (
+                    <span className="text-amber-400 font-bold block mt-0.5">
+                      ⚠️️ Перевищує ліміт столу ({excess} &gt; {maxAllowedExtensionMm} мм) — зафіксує відхилення в BAS.
+                    </span>
+                  )}
+                </span>
+              </div>
+              <span className="text-xs font-mono font-bold">{selectedStrategy === 'extend' ? '✓' : ''}</span>
+            </button>
+
+            {/* Сценарій 3 */}
+            <button
+              type="button"
+              onClick={() => handleSelectStrategy('defect_strip')}
+              className={`p-3 rounded-xl border text-left text-xs transition-all flex items-start justify-between gap-2 cursor-pointer ${
+                selectedStrategy === 'defect_strip'
+                  ? 'bg-rose-950/60 border-rose-500 text-white shadow-md'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+              }`}
+            >
+              <div>
+                <span className="font-bold block text-rose-300">
+                  3. ✂️ Смуга дефекту з робочими кишенями (Технічний різ)
+                </span>
+                <span className="text-[10px] text-slate-400 mt-0.5 block leading-tight">
+                  Створює смугу ДО браку, окрему смугу ДЕФЕКТУ ({pendingDefect.heightMm} мм) з кишенями по боках та продовжує розкрій ПІСЛЯ браку.
+                </span>
+              </div>
+              <span className="text-xs font-mono font-bold">{selectedStrategy === 'defect_strip' ? '✓' : ''}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Причина браку */}
+        <div className="pt-1">
+          <label className="text-xs text-slate-400 block mb-1 font-semibold">Причина браку:</label>
+          <select
+            value={pendingDefect.reason}
+            onChange={(e) => onChange({ ...pendingDefect, reason: e.target.value })}
+            className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-red-500 cursor-pointer"
+          >
+            <option value="Пляма / затяжка на тканині">❌ Пляма / затяжка нитки (фабричний дефект)</option>
+            <option value="Заводський брак рулону">🧵 Заводський брак рулону (нерівний кант / смуга)</option>
+            <option value="Пошкоджений край рулону">✂️ Пошкоджений край рулону</option>
+            <option value="Технологічний зріз">🔄 Технологічний зріз початку/кінця</option>
+          </select>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold cursor-pointer"
+          >
+            Скасувати
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="px-5 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-black shadow-lg shadow-red-600/30 transition-all cursor-pointer active:scale-95"
+          >
+            {isEditing ? 'Зберегти зміни' : 'Зафіксувати брак'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+</file>
+
+<file path="src/components/cutter/canvas/InteractiveCuttingCanvas.tsx">
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import type {
+  FabricCutTaskItem,
+  BufferedCutPiece,
+  CuttingDeviationReason,
+  SavedStripLayout,
+  RollStockItem,
+} from '../../../types/domain';
+import { DefectModal, type PendingDefectData } from './DefectModal';
+import { CanvasBufferPanel } from './CanvasBufferPanel';
+import { CanvasStripSvgList } from './CanvasStripSvgList';
+import {
+  calculateStripLayout,
+  STRIP_BASE_VISUAL_HEIGHT,
+  STRIP_GAP,
+  type CutStrip,
+  type CutStripPiece,
+  type CutRemnantZone,
+  type FabricDefectZone,
+} from '../../../modules/cutting/stripLayoutCalculator';
+
+export type { CutStrip, CutStripPiece, CutRemnantZone, FabricDefectZone };
+export { STRIP_BASE_VISUAL_HEIGHT, STRIP_GAP };
+
+export interface HoverStripDropInfo {
+  stripId: string;
+  fits: boolean;
+  zoneName: string;
+  remainingAfterDrop: number;
+  deficit: number;
+}
+
+export interface ActionWithReasonMeta {
+  task?: FabricCutTaskItem;
+  targetTaskId?: string;
+  targetStripId?: string;
+}
+
+interface InteractiveCuttingCanvasProps {
+  tasks: FabricCutTaskItem[];
+  rollWidthMm: number;
+  fabricName: string;
+  edgeTrimMm?: number;
+  maxRollLengthMm?: number;
+  edgeTrimLeftMm?: number;
+  edgeTrimRightMm?: number;
+  hasPendingPlanRequest?: boolean;
+  minRemnantWidthMm?: number;
+  maxHeightDifferenceMm?: number;
+  maxDefectExtensionMm?: number;
+  savedLayout?: SavedStripLayout[] | null;
+  savedDefects?: FabricDefectZone[];
+  isReadOnly?: boolean;
+  bufferedPieces?: BufferedCutPiece[];
+  onBufferedPiecesChange?: (pieces: BufferedCutPiece[]) => void;
+  availableRolls?: RollStockItem[];
+  activeRollId?: string;
+  isFullWorkspace?: boolean;
+  onToggleFullWorkspace?: () => void;
+  onTransferBufferedToRoll?: (
+    taskIds: string[],
+    targetRollId: string,
+    switchToRoll?: boolean
+  ) => void;
+  isRevisionUnlocked?: boolean;
+  isBaselineLocked?: boolean;
+  deviationReasons?: CuttingDeviationReason[];
+  onEdgeTrimChange?: (left: number, right: number) => void;
+  onLayoutChange?: (layout: SavedStripLayout[]) => void;
+  onSelectStrip: (strip: CutStrip) => void;
+  onToggleRotate?: (taskId: string) => void;
+  onTasksReordered?: (newTasks: FabricCutTaskItem[]) => void;
+  onRequestDefectUnlock?: () => void;
+  onDefectsUpdated?: (defects: FabricDefectZone[]) => void;
+  onActionWithReason?: (
+    action: string,
+    reason: CuttingDeviationReason,
+    meta?: ActionWithReasonMeta
+  ) => void;
+  onPlanLengthCalculated?: (meters: number, strips?: CutStrip[]) => void;
+}
+
+interface DragState {
+  task: FabricCutTaskItem;
+  pieceW: number;
+  pieceH: number;
+  sourceStripId: string;
+  startClientX: number;
+  startClientY: number;
+  currentSvgX: number;
+  currentSvgY: number;
+  hasMoved: boolean;
+}
+
+export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> = ({
+  tasks,
+  rollWidthMm,
+  fabricName,
+  maxRollLengthMm,
+  edgeTrimMm = 10,
+  edgeTrimLeftMm,
+  edgeTrimRightMm,
+  hasPendingPlanRequest = false,
+  minRemnantWidthMm = 100,
+  isRevisionUnlocked = false,
+  maxHeightDifferenceMm = 300,
+  maxDefectExtensionMm = 400,
+  isBaselineLocked = false,
+  isReadOnly = false,
+  bufferedPieces: externalBufferedPieces,
+  onBufferedPiecesChange: externalSaveBuffered,
+  availableRolls = [],
+  activeRollId = '',
+  isFullWorkspace = false,
+  onToggleFullWorkspace,
+  onTransferBufferedToRoll,
+  deviationReasons: _deviationReasons = [],
+  savedDefects = [],
+  savedLayout,
+  onLayoutChange,
+  onEdgeTrimChange,
+  onSelectStrip,
+  onTasksReordered,
+  onDefectsUpdated,
+  onActionWithReason: _onActionWithReason,
+  onRequestDefectUnlock,
+  onToggleRotate,
+  onPlanLengthCalculated,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const justDraggedRef = useRef(false);
+
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [zoomScale, setZoomScale] = useState<number>(1.0);
+  const [isDefectMode, setIsDefectMode] = useState(false);
+
+  const isFullScreenActive = isFullscreen || isFullWorkspace;
+  const canEditLayout = !isBaselineLocked || isRevisionUnlocked;
+
+  const [trimLeft, setTrimLeft] = useState<number>(
+    () => edgeTrimLeftMm ?? edgeTrimMm ?? 10
+  );
+  const [trimRight, setTrimRight] = useState<number>(
+    () => edgeTrimRightMm ?? edgeTrimMm ?? 10
+  );
+
+  const [defects, setDefects] = useState<FabricDefectZone[]>(
+    () => savedDefects || []
+  );
+  const [lockedStrips, setLockedStrips] = useState<SavedStripLayout[] | null>(
+    () => savedLayout || null
+  );
+
+  useEffect(() => {
+    setDefects(savedDefects || []);
+  }, [savedDefects, fabricName, activeRollId]);
+
+  useEffect(() => {
+    setLockedStrips(savedLayout || null);
+  }, [savedLayout, fabricName, activeRollId]);
+
+  const getCanvasRollId = (
+    r: RollStockItem | null | undefined,
+    idx?: number
+  ): string => {
+    if (!r) return '';
+    return (
+      r.seriesName ||
+      r.seriesId ||
+      (r as any).rollId ||
+      (r as any).id ||
+      String(idx ?? '1')
+    );
+  };
+
+  const otherAvailableRolls = useMemo(() => {
+    return availableRolls.filter(
+      (r, idx) => getCanvasRollId(r, idx) !== activeRollId && r.quantity > 0
+    );
+  }, [availableRolls, activeRollId]);
+
+  const [targetTransferRollId, setTargetTransferRollId] = useState<string>('');
+
+  useEffect(() => {
+    if (otherAvailableRolls.length > 0) {
+      const firstOtherId = getCanvasRollId(otherAvailableRolls[0], 0);
+      if (
+        !targetTransferRollId ||
+        !otherAvailableRolls.some(
+          (r, i) => getCanvasRollId(r, i) === targetTransferRollId
+        )
+      ) {
+        setTargetTransferRollId(firstOtherId);
+      }
+    } else {
+      setTargetTransferRollId('');
+    }
+  }, [otherAvailableRolls, targetTransferRollId]);
+
+  const saveLockedLayout = (toSave: SavedStripLayout[]) => {
+    setLockedStrips(toSave);
+    if (onLayoutChange) onLayoutChange(toSave);
+  };
+
+  const handleLeftTrimChange = (val: number) => {
+    if (!canEditLayout) return;
+    const safeVal = Math.max(0, Math.min(Math.floor(rollWidthMm / 3), val));
+    setTrimLeft(safeVal);
+    setLockedStrips(null);
+    if (onEdgeTrimChange) onEdgeTrimChange(safeVal, trimRight);
+  };
+
+  const handleRightTrimChange = (val: number) => {
+    if (!canEditLayout) return;
+    const safeVal = Math.max(0, Math.min(Math.floor(rollWidthMm / 3), val));
+    setTrimRight(safeVal);
+    setLockedStrips(null);
+    if (onEdgeTrimChange) onEdgeTrimChange(trimLeft, safeVal);
+  };
+
+  const [internalBufferedPieces, setInternalBufferedPieces] = useState<
+    BufferedCutPiece[]
+  >([]);
+  const bufferedPieces = externalBufferedPieces ?? internalBufferedPieces;
+
+  const saveBufferedPiecesState = (updated: BufferedCutPiece[]) => {
+    if (externalSaveBuffered) {
+      externalSaveBuffered(updated);
+    } else {
+      setInternalBufferedPieces(updated);
+    }
+  };
+
+  const bufferedTaskIds = useMemo(
+    () => bufferedPieces.map((p) => p.taskId),
+    [bufferedPieces]
+  );
+
+  const activeTasks = useMemo(() => {
+    return tasks.filter((t) => !bufferedTaskIds.includes(t.id));
+  }, [tasks, bufferedTaskIds]);
+
+  const strips = useMemo(() => {
+    return calculateStripLayout({
+      activeTasks,
+      allTasks: tasks,
+      rollWidthMm,
+      trimLeft,
+      trimRight,
+      minRemnantWidthMm,
+      maxHeightDifferenceMm,
+      maxDefectExtensionMm,
+      defects,
+      lockedStrips,
+      bufferedTaskIds,
+    });
+  }, [
+    activeTasks,
+    tasks,
+    rollWidthMm,
+    trimLeft,
+    trimRight,
+    minRemnantWidthMm,
+    maxHeightDifferenceMm,
+    maxDefectExtensionMm,
+    defects,
+    lockedStrips,
+    bufferedTaskIds,
+  ]);
+
+  const handleSendToBufferWithMeta = (
+    task: FabricCutTaskItem,
+    stripIndex: number,
+    xMm: number,
+    pieceW: number,
+    pieceH: number
+  ) => {
+    if (
+      isReadOnly ||
+      !canEditLayout ||
+      task.isCut ||
+      (task as any).isSubmittedToBas
+    ) {
+      return;
+    }
+
+    const newPiece: BufferedCutPiece = {
+      taskId: task.id,
+      orderNumber: task.orderNumber,
+      customerOrderNumber: task.customerOrderNumber,
+      customerName: task.customerName,
+      productName: task.productName,
+      widthMm: pieceW,
+      heightMm: pieceH,
+      originalStripIndex: stripIndex,
+      originalX: xMm,
+      bufferedAt: new Date().toISOString(),
+    };
+
+    const updated = bufferedPieces
+      .filter((p) => p.taskId !== task.id)
+      .concat(newPiece);
+    saveBufferedPiecesState(updated);
+
+    setLockedStrips((prevLocked: any[] | null) => {
+      const baseStrips = prevLocked || strips;
+      const usableLeft = trimLeft;
+      const usableRight = rollWidthMm - trimRight;
+
+      const compacted: SavedStripLayout[] = baseStrips.map((strip: any) => {
+        const remainingPieces = (strip.pieces || []).filter(
+          (p: any) => p.taskId !== task.id && p.task?.id !== task.id
+        );
+        let curX = usableLeft;
+        const piecesWithNewPos = remainingPieces.map((p: any) => {
+          const px = curX;
+          curX += p.widthMm + 10;
+          return { ...p, xMm: px };
+        });
+
+        const lastPiece = piecesWithNewPos[piecesWithNewPos.length - 1];
+        const remnantStartX = lastPiece
+          ? lastPiece.xMm + lastPiece.widthMm + 10
+          : usableLeft;
+        const remnantWidthMm = Math.max(0, usableRight - remnantStartX);
+
+        return {
+          ...strip,
+          pieces: piecesWithNewPos,
+          remnantStartX,
+          remnantWidthMm,
+          remnants:
+            remnantWidthMm >= 20
+              ? [
+                  {
+                    xMm: remnantStartX,
+                    widthMm: remnantWidthMm,
+                    label:
+                      remainingPieces.length === 0
+                        ? `Порожня смуга: ${remnantWidthMm} мм`
+                        : `Залишок: ${remnantWidthMm} мм`,
+                  },
+                ]
+              : [],
+        };
+      });
+
+      saveLockedLayout(compacted);
+      return compacted;
+    });
+  };
+
+  const handleInsertStrip = (
+    targetIndex: number,
+    position: 'before' | 'after'
+  ) => {
+    if (isBaselineLocked) return;
+
+    const currentList: any[] =
+      lockedStrips && lockedStrips.length > 0 ? lockedStrips : strips;
+    const insertIdx =
+      position === 'before' ? Math.max(0, targetIndex - 1) : targetIndex;
+
+    const usableLeft = trimLeft;
+    const usableRight = rollWidthMm - trimRight;
+    const fullWidth = usableRight - usableLeft;
+
+    const neighborH = currentList[Math.max(0, insertIdx - 1)]?.heightMm || 1500;
+    const newStrip: SavedStripLayout = {
+      index: 0,
+      heightMm: neighborH,
+      yMm: 0,
+      schematicY: 0,
+      schematicHeight: STRIP_BASE_VISUAL_HEIGHT,
+      pieces: [],
+      remnants: [
+        {
+          xMm: usableLeft,
+          widthMm: fullWidth,
+          label: `Порожня смуга: ${fullWidth} мм`,
+        },
+      ],
+      remnantStartX: usableLeft,
+      remnantWidthMm: fullWidth,
+    };
+
+    const updated = [...currentList];
+    updated.splice(insertIdx, 0, newStrip);
+
+    let curSchematicY = 0;
+    let curPhysicalY = 0;
+    const reindexed: SavedStripLayout[] = updated.map((s, idx) => {
+      const schY = curSchematicY;
+      const physY = curPhysicalY;
+      curSchematicY += STRIP_BASE_VISUAL_HEIGHT + STRIP_GAP;
+      curPhysicalY += s.heightMm;
+
+      return {
+        ...s,
+        id: `strip-${idx + 1}`,
+        index: idx + 1,
+        yMm: physY,
+        schematicY: schY,
+        schematicHeight: STRIP_BASE_VISUAL_HEIGHT,
+      };
+    });
+
+    saveLockedLayout(reindexed);
+  };
+
+  const handleDeleteEmptyStrip = (stripIndex: number) => {
+    if (isBaselineLocked) return;
+
+    const currentList: any[] =
+      lockedStrips && lockedStrips.length > 0 ? lockedStrips : strips;
+    const filtered = currentList.filter((s) => s.index !== stripIndex);
+
+    let curSchematicY = 0;
+    let curPhysicalY = 0;
+    const reindexed: SavedStripLayout[] = filtered.map((s, idx) => {
+      const schY = curSchematicY;
+      const physY = curPhysicalY;
+      curSchematicY += STRIP_BASE_VISUAL_HEIGHT + STRIP_GAP;
+      curPhysicalY += s.heightMm;
+
+      return {
+        ...s,
+        id: `strip-${idx + 1}`,
+        index: idx + 1,
+        yMm: physY,
+        schematicY: schY,
+        schematicHeight: STRIP_BASE_VISUAL_HEIGHT,
+      };
+    });
+
+    saveLockedLayout(reindexed);
+  };
+
+  const handleRestoreFromBuffer = (taskId: string) => {
+    saveBufferedPiecesState(bufferedPieces.filter((p) => p.taskId !== taskId));
+    setLockedStrips(null);
+  };
+
+  const serializeStripsToSavedLayout = useCallback(
+    (stripsToSave: CutStrip[]): SavedStripLayout[] => {
+      return stripsToSave.map((s, idx) => ({
+        id: `strip-${idx + 1}`,
+        index: idx + 1,
+        heightMm: s.heightMm,
+        baseHeightMm: s.baseHeightMm ?? s.heightMm,
+        zebraAdjustMm: s.zebraAdjustMm ?? 0,
+        yMm: s.yMm,
+        schematicY: s.schematicY,
+        schematicHeight: s.schematicHeight,
+        pieces: s.pieces.map((p) => ({
+          taskId: p.task.id,
+          xMm: p.xMm,
+          widthMm: p.widthMm,
+          heightMm: p.heightMm,
+          baseHeightMm: p.baseHeightMm ?? p.heightMm,
+          marginReducedMm: p.marginReducedMm ?? 0,
+          pocket: p.pocket,
+        })),
+        remnants: s.remnants,
+        remnantStartX: s.remnantStartX,
+        remnantWidthMm: s.remnantWidthMm,
+        isFullyCut: s.isFullyCut,
+        isTechnical: s.isTechnical,
+        isTechnicalDefectStrip: s.isTechnicalDefectStrip,
+      }));
+    },
+    []
+  );
+
+  const executeDirectSwap = (taskAId: string, taskBId: string) => {
+    if (taskAId === taskBId) return;
+    const taskA = tasks.find((t: any) => t.id === taskAId);
+    const taskB = tasks.find((t: any) => t.id === taskBId);
+    if (!taskA || !taskB) return;
+
+    const usableLeft = trimLeft;
+    const usableRight = rollWidthMm - trimRight;
+
+    const updatedStrips = strips.map((strip: any) => {
+      const hasA = strip.pieces.some(
+        (p: any) => (p.task?.id || p.taskId) === taskAId
+      );
+      const hasB = strip.pieces.some(
+        (p: any) => (p.task?.id || p.taskId) === taskBId
+      );
+      if (!hasA && !hasB) return strip;
+
+      const newPieces = strip.pieces.map((p: any) => {
+        const curId = p.task?.id || p.taskId;
+        if (curId === taskAId) {
+          const w = taskB.isRotated90 ? taskB.cutHeightMm : taskB.cutWidthMm;
+          const h = taskB.isRotated90 ? taskB.cutWidthMm : taskB.cutHeightMm;
+          return { ...p, task: taskB, taskId: taskB.id, widthMm: w, heightMm: h };
+        }
+        if (curId === taskBId) {
+          const w = taskA.isRotated90 ? taskA.cutHeightMm : taskA.cutWidthMm;
+          const h = taskA.isRotated90 ? taskA.cutWidthMm : taskA.cutHeightMm;
+          return { ...p, task: taskA, taskId: taskA.id, widthMm: w, heightMm: h };
+        }
+        return p;
+      });
+
+      let curX = usableLeft;
+      const repositioned = newPieces.map((p: any) => {
+        const px = curX;
+        curX += p.widthMm + 10;
+        return { ...p, xMm: px };
+      });
+
+      const maxH =
+        repositioned.length > 0
+          ? Math.max(...repositioned.map((p: any) => p.heightMm), 150)
+          : 150;
+      const lastPiece = repositioned[repositioned.length - 1];
+      const remX = lastPiece ? lastPiece.xMm + lastPiece.widthMm + 10 : usableLeft;
+      const remW = Math.max(0, usableRight - remX);
+
+      return {
+        ...strip,
+        heightMm: maxH,
+        pieces: repositioned,
+        remnantStartX: remX,
+        remnantWidthMm: remW,
+        remnants:
+          remW >= minRemnantWidthMm
+            ? [{ xMm: remX, widthMm: remW, label: `Залишок: ${remW} мм` }]
+            : [],
+      };
+    });
+
+    let curSchematicY = 0;
+    const toSave: SavedStripLayout[] = updatedStrips.map((s: any, idx: number) => {
+      const schematicY = curSchematicY;
+      curSchematicY += s.schematicHeight + STRIP_GAP;
+      return {
+        index: idx + 1,
+        heightMm: s.heightMm,
+        yMm: s.yMm,
+        schematicY,
+        schematicHeight: s.schematicHeight,
+        pieces: s.pieces.map((p: any) => ({
+          taskId: p.task?.id || p.taskId,
+          xMm: p.xMm,
+          widthMm: p.widthMm,
+          heightMm: p.heightMm,
+          pocket: p.pocket || 'full',
+        })),
+        remnants: s.remnants,
+        remnantStartX: s.remnantStartX,
+        remnantWidthMm: s.remnantWidthMm,
+        isTechnical: s.isTechnical,
+        isTechnicalDefectStrip: s.isTechnicalDefectStrip,
+      };
+    });
+
+    saveLockedLayout(toSave);
+
+    const newTasksList = [...tasks];
+    const idxA = newTasksList.findIndex((t: any) => t.id === taskAId);
+    const idxB = newTasksList.findIndex((t: any) => t.id === taskBId);
+    if (idxA !== -1 && idxB !== -1) {
+      newTasksList[idxA] = taskB;
+      newTasksList[idxB] = taskA;
+      if (onTasksReordered) onTasksReordered(newTasksList);
+    }
+  };
+
+  const executeDirectMove = (taskId: string, targetStripId: string) => {
+    handleRestoreFromBuffer(taskId);
+    const movingTask = tasks.find((t: any) => t.id === taskId);
+    if (!movingTask) return;
+
+    const usableLeft = trimLeft;
+    const usableRight = rollWidthMm - trimRight;
+    const w = movingTask.cutWidthMm;
+    const h = movingTask.cutHeightMm;
+
+    const withoutTask = strips.map((strip: any) => ({
+      ...strip,
+      pieces: strip.pieces.filter(
+        (p: any) => (p.task?.id || p.taskId) !== taskId
+      ),
+    }));
+
+    const updated = withoutTask
+      .map((strip: any) => {
+        const pieces = [...strip.pieces];
+
+        if (strip.id === targetStripId) {
+          pieces.push({
+            task: movingTask,
+            taskId: movingTask.id,
+            xMm: 0,
+            widthMm: w,
+            heightMm: h,
+            visualHeight: strip.schematicHeight,
+            heightDeltaMm: 0,
+            pocket: 'full' as const,
+          });
+        }
+
+        const stripBottom = strip.yMm + strip.heightMm;
+        const stripDefs = defects
+          .filter((d) => {
+            const top = d.absoluteYMm ?? strip.yMm + d.yMm;
+            const bot = top + d.heightMm;
+            return top < stripBottom && bot > strip.yMm;
+          })
+          .sort((a, b) => a.xMm - b.xMm);
+
+        let curX = usableLeft;
+        const repositioned = pieces.map((p: any) => {
+          for (const def of stripDefs) {
+            const defL = Math.max(usableLeft, def.xMm - 10);
+            const defR = Math.min(usableRight, def.xMm + def.widthMm + 10);
+            if (curX + p.widthMm > defL && curX < defR) {
+              curX = defR;
+            }
+          }
+          const px = curX;
+          curX += p.widthMm + 10;
+          return { ...p, xMm: px };
+        });
+
+        const maxH =
+          repositioned.length > 0
+            ? Math.max(...repositioned.map((p) => p.heightMm), 150)
+            : 150;
+
+        const occupiedZones: { startX: number; endX: number }[] = [];
+        repositioned.forEach((p) =>
+          occupiedZones.push({ startX: p.xMm, endX: p.xMm + p.widthMm })
+        );
+        stripDefs.forEach((d) =>
+          occupiedZones.push({ startX: d.xMm, endX: d.xMm + d.widthMm })
+        );
+        occupiedZones.sort((a, b) => a.startX - b.startX);
+
+        const newRemnants: CutRemnantZone[] = [];
+        let cursorX = usableLeft;
+
+        for (const occ of occupiedZones) {
+          const gap = occ.startX - cursorX;
+          if (gap >= minRemnantWidthMm) {
+            newRemnants.push({
+              xMm: cursorX,
+              widthMm: gap,
+              label: `Залишок: ${gap} мм`,
+              isScrap: false,
+            });
+          } else if (gap >= 20) {
+            newRemnants.push({
+              xMm: cursorX,
+              widthMm: gap,
+              label: `Брухт: ${gap} мм`,
+              isScrap: true,
+            });
+          }
+          cursorX = Math.max(cursorX, occ.endX + 10);
+        }
+
+        const tailGap = usableRight - cursorX;
+        if (tailGap >= minRemnantWidthMm) {
+          newRemnants.push({
+            xMm: cursorX,
+            widthMm: tailGap,
+            label: `Залишок: ${tailGap} мм`,
+            isScrap: false,
+          });
+        } else if (tailGap >= 20) {
+          newRemnants.push({
+            xMm: cursorX,
+            widthMm: tailGap,
+            label: `Брухт: ${tailGap} мм`,
+            isScrap: true,
+          });
+        }
+
+        const totalRemWidth = newRemnants.reduce((sum, r) => sum + r.widthMm, 0);
+        const remStartX = newRemnants[0]?.xMm ?? usableLeft;
+
+        return {
+          ...strip,
+          heightMm: Math.max(strip.heightMm || 150, maxH),
+          pieces: repositioned,
+          remnantStartX: remStartX,
+          remnantWidthMm: totalRemWidth,
+          remnants: newRemnants,
+        };
+      })
+      .filter(
+        (s: any) =>
+          s.pieces.length > 0 ||
+          s.isTechnical ||
+          s.isTechnicalDefectStrip ||
+          (s.remnantWidthMm && s.remnantWidthMm > 0)
+      );
+
+    let curSchematicY = 0;
+    const toSave: SavedStripLayout[] = updated.map((s: any, idx: number) => {
+      const schematicY = curSchematicY;
+      curSchematicY += s.schematicHeight + STRIP_GAP;
+      return {
+        id: `strip-${idx + 1}`,
+        index: idx + 1,
+        heightMm: s.heightMm,
+        yMm: s.yMm,
+        schematicY,
+        schematicHeight: s.schematicHeight,
+        pieces: s.pieces.map((p: any) => ({
+          taskId: p.task?.id || p.taskId,
+          xMm: p.xMm,
+          widthMm: p.widthMm,
+          heightMm: p.heightMm,
+          pocket: p.pocket || 'full',
+        })),
+        remnants: s.remnants,
+        remnantStartX: s.remnantStartX,
+        remnantWidthMm: s.remnantWidthMm,
+        isTechnical: s.isTechnical,
+        isTechnicalDefectStrip: s.isTechnicalDefectStrip,
+      };
+    });
+
+    saveLockedLayout(toSave);
+
+    const remainingTasks = tasks.filter((t: any) => t.id !== taskId);
+    const targetStripObj = updated.find((s: any) => s.id === targetStripId);
+    const lastPiece =
+      targetStripObj?.pieces[targetStripObj.pieces.length - 1];
+    const insertIdx = lastPiece
+      ? remainingTasks.findIndex(
+          (t: any) => t.id === (lastPiece.task?.id || lastPiece.taskId)
+        )
+      : -1;
+
+    const newTasks = [...remainingTasks];
+    if (insertIdx !== -1) {
+      newTasks.splice(insertIdx, 0, movingTask);
+    } else {
+      newTasks.push(movingTask);
+    }
+
+    if (onTasksReordered) onTasksReordered(newTasks);
+  };
+
+  const executeInsertStripWithPiece = (taskId: string, insertAtIndex: number) => {
+    handleRestoreFromBuffer(taskId);
+    const movingTask = tasks.find((t: any) => t.id === taskId);
+    if (!movingTask) return;
+
+    const usableLeft = trimLeft;
+    const usableRight = rollWidthMm - trimRight;
+    const w = movingTask.cutWidthMm;
+    const h = movingTask.cutHeightMm;
+
+    const currentList: any[] =
+      lockedStrips && lockedStrips.length > 0 ? lockedStrips : strips;
+    const cleaned = currentList.map((s: any) => ({
+      ...s,
+      pieces: (s.pieces || []).filter(
+        (p: any) => (p.task?.id || p.taskId) !== taskId
+      ),
+    }));
+
+    const remnantStartX = usableLeft + w + 10;
+    const remnantWidthMm = Math.max(0, usableRight - remnantStartX);
+
+    const newStripObj: SavedStripLayout = {
+      index: 0,
+      heightMm: Math.max(h, 150),
+      yMm: 0,
+      schematicY: 0,
+      schematicHeight: STRIP_BASE_VISUAL_HEIGHT,
+      pieces: [
+        {
+          taskId: movingTask.id,
+          xMm: usableLeft,
+          widthMm: w,
+          heightMm: h,
+          pocket: 'full' as const,
+        },
+      ],
+      remnantStartX,
+      remnantWidthMm,
+      remnants:
+        remnantWidthMm >= minRemnantWidthMm
+          ? [
+              {
+                xMm: remnantStartX,
+                widthMm: remnantWidthMm,
+                label: `Залишок: ${remnantWidthMm} мм`,
+              },
+            ]
+          : [],
+    };
+
+    const updated = [...cleaned];
+    updated.splice(insertAtIndex, 0, newStripObj);
+
+    let curSchematicY = 0;
+    let curPhysY = 0;
+    const reindexed: SavedStripLayout[] = updated.map((s, idx) => {
+      const schY = curSchematicY;
+      const physY = curPhysY;
+      curSchematicY += STRIP_BASE_VISUAL_HEIGHT + STRIP_GAP;
+      curPhysY += s.heightMm;
+
+      return {
+        ...s,
+        id: `strip-${idx + 1}`,
+        index: idx + 1,
+        yMm: physY,
+        schematicY: schY,
+        schematicHeight: STRIP_BASE_VISUAL_HEIGHT,
+      };
+    });
+
+    saveLockedLayout(reindexed);
+
+    const remainingTasks = tasks.filter((t: any) => t.id !== taskId);
+    remainingTasks.splice(insertAtIndex, 0, movingTask);
+    if (onTasksReordered) onTasksReordered(remainingTasks);
+  };
+
+  const handleRestoreToOriginalPlace = (piece: BufferedCutPiece) => {
+    if (isReadOnly) return;
+    const targetStrip = strips.find((s) => s.index === piece.originalStripIndex);
+    if (!targetStrip) {
+      alert(
+        `Смугу №${piece.originalStripIndex} не знайдено! Використайте повернення у вільне місце або в кінець.`
+      );
+      return;
+    }
+    const isStripCut =
+      targetStrip.isFullyCut ||
+      targetStrip.pieces.some(
+        (p: any) => p.task?.isCut || (p.task as any)?.isSubmittedToBas
+      );
+    if (isStripCut) {
+      alert(
+        `⛔ Заборонено! Смуга №${piece.originalStripIndex} уже відрізана ножем.`
+      );
+      return;
+    }
+    saveBufferedPiecesState(
+      bufferedPieces.filter((p) => p.taskId !== piece.taskId)
+    );
+    executeDirectMove(piece.taskId, targetStrip.id);
+  };
+
+  const handleRestoreToFreeSlot = (piece: BufferedCutPiece) => {
+    if (isReadOnly) return;
+    const usableRight = rollWidthMm - trimRight;
+    const candidateStrip = strips.find((s) => {
+      const isStripCut =
+        s.isFullyCut ||
+        s.pieces.some(
+          (p: any) => p.task?.isCut || (p.task as any)?.isSubmittedToBas
+        );
+      if (isStripCut) return false;
+      const lastPiece = s.pieces[s.pieces.length - 1];
+      const startX = lastPiece
+        ? lastPiece.xMm + lastPiece.widthMm + 10
+        : trimLeft;
+      const availableW = Math.max(0, usableRight - startX);
+      return availableW >= piece.widthMm;
+    });
+
+    if (!candidateStrip) {
+      alert(
+        `Немає непорізаної смуги з вільним місцем під ширину ${piece.widthMm} мм! Оберіть «🔚 В кінець».`
+      );
+      return;
+    }
+    saveBufferedPiecesState(
+      bufferedPieces.filter((p) => p.taskId !== piece.taskId)
+    );
+    executeDirectMove(piece.taskId, candidateStrip.id);
+  };
+
+  const handleRestoreToEndOfQueue = (piece: BufferedCutPiece) => {
+    if (isReadOnly) return;
+    const movingTask = tasks.find((t) => t.id === piece.taskId);
+    if (!movingTask) return;
+
+    saveBufferedPiecesState(
+      bufferedPieces.filter((p) => p.taskId !== piece.taskId)
+    );
+
+    const usableLeft = trimLeft;
+    const usableRight = rollWidthMm - trimRight;
+    const maxAllowedWidth = usableRight - usableLeft;
+    const w = movingTask.cutWidthMm;
+
+    const lastStrip = strips.length > 0 ? strips[strips.length - 1] : null;
+    const isLastStripCut = Boolean(
+      lastStrip &&
+        (lastStrip.isFullyCut ||
+          lastStrip.pieces.some((p: any) => p.task?.isCut))
+    );
+    const lastStripUsedW = lastStrip
+      ? lastStrip.pieces.reduce((sum: number, p: any) => sum + p.widthMm + 10, 0)
+      : 0;
+    const canFitInLast = Boolean(
+      lastStrip && !isLastStripCut && lastStripUsedW + w <= maxAllowedWidth
+    );
+
+    if (canFitInLast && lastStrip) {
+      executeDirectMove(piece.taskId, lastStrip.id);
+    } else {
+      executeInsertStripWithPiece(piece.taskId, strips.length);
+    }
+  };
+
+  const [drawingRect, setDrawingRect] = useState<{
+    stripIndex: number;
+    startX: number;
+    startY: number;
+    currX: number;
+    currY: number;
+  } | null>(null);
+
+  const [pendingDefect, setPendingDefect] = useState<PendingDefectData | null>(
+    null
+  );
+  const [dragState, setDragState] = useState<DragState | null>(null);
+
+  const saveDefects = (updated: FabricDefectZone[]) => {
+    setDefects(updated);
+    if (onDefectsUpdated) onDefectsUpdated(updated);
+  };
+
+  const handleRemoveDefect = (id: string) => {
+    const updatedDefects = defects.filter((d) => d.id !== id);
+    const frozenCutOnly: SavedStripLayout[] = serializeStripsToSavedLayout(
+      strips.filter(
+        (s) =>
+          s.isFullyCut ||
+          s.pieces.some((p) => p.task.isCut || (p.task as any).isSubmittedToBas)
+      )
+    );
+    const recalculated = calculateStripLayout({
+      activeTasks,
+      allTasks: tasks,
+      rollWidthMm,
+      trimLeft,
+      trimRight,
+      minRemnantWidthMm,
+      maxHeightDifferenceMm,
+      maxDefectExtensionMm,
+      defects: updatedDefects,
+      lockedStrips: frozenCutOnly,
+      bufferedTaskIds,
+    });
+    saveDefects(updatedDefects);
+    saveLockedLayout(serializeStripsToSavedLayout(recalculated));
+  };
+
+  const getSvgCoordinates = useCallback((clientX: number, clientY: number) => {
+    if (!svgRef.current) return { x: 0, y: 0 };
+    const pt = svgRef.current.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const ctm = svgRef.current.getScreenCTM();
+    if (!ctm) return { x: 0, y: 0 };
+    const svgP = pt.matrixTransform(ctm.inverse());
+    return { x: Math.round(svgP.x), y: Math.round(svgP.y) };
+  }, []);
+
+  useEffect(() => {
+    const handleFsChange = () =>
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () =>
+      document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (!containerRef.current) return;
+    if (!document.fullscreenElement) {
+      containerRef.current.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  };
+
+  const totalLengthMm = useMemo(() => {
+    if (strips.length === 0) return 0;
+    return strips.reduce((max, s) => Math.max(max, s.yMm + s.heightMm), 0);
+  }, [strips]);
+
+  useEffect(() => {
+    if (onPlanLengthCalculated) {
+      onPlanLengthCalculated(Number((totalLengthMm / 1000).toFixed(2)), strips);
+    }
+  }, [totalLengthMm, strips, onPlanLengthCalculated]);
+
+  const totalSchematicHeight = useMemo(() => {
+    if (strips.length === 0) return 600;
+    const last = strips[strips.length - 1];
+    return last.schematicY + last.schematicHeight + 40;
+  }, [strips]);
+
+  const rulerTicks = useMemo(() => {
+    const ticks = [];
+    for (let x = 0; x <= rollWidthMm; x += 100) ticks.push(x);
+    return ticks;
+  }, [rollWidthMm]);
+
+  const hoveredSwapTarget = useMemo(() => {
+    if (!dragState || !dragState.hasMoved) return null;
+    for (const strip of strips) {
+      if (
+        dragState.currentSvgY >= strip.schematicY &&
+        dragState.currentSvgY <= strip.schematicY + strip.schematicHeight
+      ) {
+        for (const piece of strip.pieces) {
+          if (piece.task.id === dragState.task.id) continue;
+          if (piece.task.isCut || (piece.task as any).isSubmittedToBas) continue;
+          if (
+            dragState.currentSvgX >= piece.xMm &&
+            dragState.currentSvgX <= piece.xMm + piece.widthMm
+          ) {
+            return { strip, piece };
+          }
+        }
+      }
+    }
+    return null;
+  }, [dragState, strips]);
+
+  const hoveredInsertGapIndex = useMemo<number | null>(() => {
+    if (!dragState || !dragState.hasMoved || hoveredSwapTarget || isReadOnly)
+      return null;
+    if (strips.length === 0) return 0;
+
+    const firstStrip = strips[0];
+    if (dragState.currentSvgY <= firstStrip.schematicY + 25) return 0;
+
+    for (let i = 0; i < strips.length - 1; i++) {
+      const boundaryY = strips[i].schematicY + strips[i].schematicHeight;
+      if (
+        dragState.currentSvgY >= boundaryY - 25 &&
+        dragState.currentSvgY <= boundaryY + STRIP_GAP + 25
+      ) {
+        return i + 1;
+      }
+    }
+
+    const lastStrip = strips[strips.length - 1];
+    if (
+      dragState.currentSvgY >=
+      lastStrip.schematicY + lastStrip.schematicHeight - 25
+    ) {
+      return strips.length;
+    }
+
+    return null;
+  }, [dragState, hoveredSwapTarget, strips, isReadOnly]);
+
+  const activeHoverStripInfo = useMemo<HoverStripDropInfo | null>(() => {
+    if (
+      !dragState ||
+      !dragState.hasMoved ||
+      hoveredSwapTarget ||
+      hoveredInsertGapIndex !== null
+    ) {
+      return null;
+    }
+
+    const targetStrip = strips.find(
+      (s) =>
+        dragState.currentSvgY > s.schematicY + 25 &&
+        dragState.currentSvgY < s.schematicY + s.schematicHeight - 25
+    );
+    if (!targetStrip) return null;
+
+    const hasCutInStrip = targetStrip.pieces.some(
+      (p: CutStripPiece) => p.task.isCut || (p.task as any).isSubmittedToBas
+    );
+    if (hasCutInStrip) {
+      return {
+        stripId: targetStrip.id,
+        fits: false,
+        zoneName: 'порізаній смузі (зміни заборонено)',
+        remainingAfterDrop: 0,
+        deficit: dragState.pieceW,
+      };
+    }
+
+    const stripDefects = defects.filter(
+      (d) => d.stripIndex === targetStrip.index
+    );
+    const localDef = stripDefects[0];
+    const usableLeft = trimLeft;
+    const usableRight = rollWidthMm - trimRight;
+
+    let availableWidth = 0;
+    let zoneName = 'смузі';
+
+    if (!localDef) {
+      const otherPieces = targetStrip.pieces.filter(
+        (p: CutStripPiece) => p.task.id !== dragState.task.id
+      );
+      const lastOther = otherPieces[otherPieces.length - 1];
+      const nextX = lastOther
+        ? lastOther.xMm + lastOther.widthMm + 10
+        : usableLeft;
+      availableWidth = Math.max(0, usableRight - nextX);
+    } else if (dragState.currentSvgX < localDef.xMm) {
+      const leftPieces = targetStrip.pieces.filter(
+        (p: CutStripPiece) =>
+          p.task.id !== dragState.task.id && p.xMm < localDef.xMm
+      );
+      const lastLeft = leftPieces[leftPieces.length - 1];
+      const nextX = lastLeft
+        ? lastLeft.xMm + lastLeft.widthMm + 10
+        : usableLeft;
+      availableWidth = Math.max(0, localDef.xMm - 10 - nextX);
+      zoneName = 'лівій кишені';
+    } else {
+      const rightPieces = targetStrip.pieces.filter(
+        (p: CutStripPiece) =>
+          p.task.id !== dragState.task.id && p.xMm > localDef.xMm
+      );
+      const startRight = localDef.xMm + localDef.widthMm + 10;
+      const lastRight = rightPieces[rightPieces.length - 1];
+      const nextX = lastRight
+        ? lastRight.xMm + lastRight.widthMm + 10
+        : startRight;
+      availableWidth = Math.max(0, usableRight - nextX);
+      zoneName = 'правій кишені';
+    }
+
+    const fits = dragState.pieceW <= availableWidth;
+
+    return {
+      stripId: targetStrip.id,
+      fits,
+      zoneName,
+      remainingAfterDrop: availableWidth - dragState.pieceW,
+      deficit: dragState.pieceW - availableWidth,
+    };
+  }, [
+    dragState,
+    hoveredSwapTarget,
+    hoveredInsertGapIndex,
+    strips,
+    defects,
+    trimLeft,
+    trimRight,
+    rollWidthMm,
+  ]);
+
+  useEffect(() => {
+    if (!dragState) return;
+
+    const handleGlobalPointerMove = (e: PointerEvent) => {
+      const dist = Math.hypot(
+        e.clientX - dragState.startClientX,
+        e.clientY - dragState.startClientY
+      );
+      const { x, y } = getSvgCoordinates(e.clientX, e.clientY);
+
+      setDragState((prev) =>
+        prev
+          ? {
+              ...prev,
+              currentSvgX: x,
+              currentSvgY: y,
+              hasMoved: prev.hasMoved || dist > 6,
+            }
+          : null
+      );
+    };
+
+    const handleGlobalPointerUp = () => {
+      if (!dragState) return;
+
+      if (dragState.hasMoved && onTasksReordered) {
+        justDraggedRef.current = true;
+        setTimeout(() => {
+          justDraggedRef.current = false;
+        }, 150);
+
+        if (hoveredInsertGapIndex !== null) {
+          executeInsertStripWithPiece(dragState.task.id, hoveredInsertGapIndex);
+          setDragState(null);
+          return;
+        }
+
+        if (hoveredSwapTarget) {
+          const taskA = dragState.task;
+          const taskB = hoveredSwapTarget.piece.task;
+          const stripA = strips.find((s: any) =>
+            s.pieces.some((p: any) => (p.task?.id || p.taskId) === taskA.id)
+          );
+          const stripB = hoveredSwapTarget.strip;
+          const usableW = rollWidthMm - trimLeft - trimRight;
+
+          const wA = taskA.isRotated90 ? taskA.cutHeightMm : taskA.cutWidthMm;
+          const wB = taskB.isRotated90 ? taskB.cutHeightMm : taskB.cutWidthMm;
+
+          if (stripA && stripA.id !== stripB.id) {
+            const widthInA =
+              stripA.pieces.reduce((sum: number, p: any) => {
+                const pW =
+                  (p.task?.id || p.taskId) === taskA.id ? wB : p.widthMm;
+                return sum + pW + 10;
+              }, 0) - 10;
+
+            const widthInB =
+              stripB.pieces.reduce((sum: number, p: any) => {
+                const pW =
+                  (p.task?.id || p.taskId) === taskB.id ? wA : p.widthMm;
+                return sum + pW + 10;
+              }, 0) - 10;
+
+            if (widthInA > usableW || widthInB > usableW) {
+              alert(
+                `⛔ Заборонено! Після обміну деталі не вміщаються в ширину рулону (${usableW} мм).`
+              );
+              setDragState(null);
+              return;
+            }
+          }
+
+          executeDirectSwap(taskA.id, taskB.id);
+          setDragState(null);
+          return;
+        } else if (activeHoverStripInfo) {
+          const targetStrip = strips.find(
+            (s: any) => s.id === activeHoverStripInfo.stripId
+          );
+          if (!targetStrip || !activeHoverStripInfo.fits) {
+            if (targetStrip && !activeHoverStripInfo.fits) {
+              alert(
+                `⛔ Заборонено! Деталь завширшки ${dragState.pieceW} мм не влазить у цю смугу (дефіцит: ${activeHoverStripInfo.deficit} мм).`
+              );
+            }
+            setDragState(null);
+            return;
+          }
+
+          executeDirectMove(dragState.task.id, targetStrip.id);
+          setDragState(null);
+          return;
+        }
+      }
+
+      setDragState(null);
+    };
+
+    window.addEventListener('pointermove', handleGlobalPointerMove);
+    window.addEventListener('pointerup', handleGlobalPointerUp);
+
+    return () => {
+      window.removeEventListener('pointermove', handleGlobalPointerMove);
+      window.removeEventListener('pointerup', handleGlobalPointerUp);
+    };
+  }, [
+    dragState,
+    hoveredSwapTarget,
+    hoveredInsertGapIndex,
+    activeHoverStripInfo,
+    strips,
+    tasks,
+    getSvgCoordinates,
+    onTasksReordered,
+  ]);
+
+  const handleStartDrag = (
+    e: React.PointerEvent,
+    task: FabricCutTaskItem,
+    pieceW: number,
+    pieceH: number,
+    stripId: string
+  ) => {
+    if (isDefectMode || e.button !== 0 || isReadOnly) return;
+    if (!canEditLayout || task.isCut || (task as any).isSubmittedToBas) return;
+    e.stopPropagation();
+    const { x, y } = getSvgCoordinates(e.clientX, e.clientY);
+    setDragState({
+      task,
+      pieceW,
+      pieceH,
+      sourceStripId: stripId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      currentSvgX: x,
+      currentSvgY: y,
+      hasMoved: false,
+    });
+  };
+
+  const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!isDefectMode || e.button !== 0) return;
+    const { x, y } = getSvgCoordinates(e.clientX, e.clientY);
+    const clickedStrip = strips.find(
+      (s) => y >= s.schematicY && y <= s.schematicY + s.schematicHeight
+    );
+    if (!clickedStrip) return;
+    setDrawingRect({
+      stripIndex: clickedStrip.index,
+      startX: x,
+      startY: y,
+      currX: x,
+      currY: y,
+    });
+  };
+
+  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!isDefectMode || !drawingRect) return;
+    const { x, y } = getSvgCoordinates(e.clientX, e.clientY);
+    setDrawingRect((prev) => (prev ? { ...prev, currX: x, currY: y } : null));
+  };
+
+  const handleSvgPointerUp = () => {
+    if (!isDefectMode || !drawingRect) return;
+    const startStrip = strips.find((s) => s.index === drawingRect.stripIndex);
+    if (!startStrip) {
+      setDrawingRect(null);
+      return;
+    }
+
+    const x = Math.max(
+      trimLeft,
+      Math.min(drawingRect.startX, drawingRect.currX)
+    );
+    const widthMm = Math.abs(drawingRect.currX - drawingRect.startX);
+    const minY = Math.min(drawingRect.startY, drawingRect.currY);
+    const maxY = Math.max(drawingRect.startY, drawingRect.currY);
+
+    const topStrip =
+      strips.find(
+        (s) =>
+          minY >= s.schematicY &&
+          minY <= s.schematicY + s.schematicHeight + STRIP_GAP
+      ) || startStrip;
+    const botStrip =
+      strips.find(
+        (s) =>
+          maxY >= s.schematicY &&
+          maxY <= s.schematicY + s.schematicHeight + STRIP_GAP
+      ) || strips[strips.length - 1];
+
+    const topScale =
+      topStrip.schematicHeight / Math.max(topStrip.heightMm, 150);
+    const botScale =
+      botStrip.schematicHeight / Math.max(botStrip.heightMm, 150);
+
+    const localTopY = Math.max(
+      0,
+      Math.min(
+        topStrip.heightMm,
+        Math.round((minY - topStrip.schematicY) / topScale)
+      )
+    );
+    const localBotY = Math.max(
+      0,
+      Math.min(
+        botStrip.heightMm,
+        Math.round((maxY - botStrip.schematicY) / botScale)
+      )
+    );
+
+    const absTopY = topStrip.yMm + localTopY;
+    const absBotY = botStrip.yMm + localBotY;
+    const physicalHeight = Math.max(20, absBotY - absTopY);
+    const topStripBottom = topStrip.yMm + topStrip.heightMm;
+    const excessHeight = Math.max(
+      0,
+      absTopY + physicalHeight - topStripBottom
+    );
+
+    if (widthMm > 15 && physicalHeight > 10) {
+      const usableW = rollWidthMm - trimLeft - trimRight;
+      const isFull = widthMm >= usableW * 0.8;
+
+      setPendingDefect({
+        stripIndex: topStrip.index,
+        absoluteYMm: absTopY,
+        xMm: isFull ? trimLeft : Math.round(x / 10) * 10,
+        yMm: Math.round(localTopY / 10) * 10,
+        widthMm: isFull ? usableW : Math.round(widthMm / 10) * 10,
+        heightMm: Math.round(physicalHeight / 10) * 10,
+        reason: isFull
+          ? 'Брак на всю ширину рулону'
+          : 'Пляма / затяжка на тканині',
+        isFullWidth: isFull,
+        strategy: isFull ? 'defect_strip' : 'bypass',
+        excessHeightMm: excessHeight,
+      });
+    }
+
+    setDrawingRect(null);
+  };
+
+  const handleOpenEditDefect = (defect: FabricDefectZone) => {
+    const absY = defect.absoluteYMm ?? defect.yMm;
+    const activeCutOriginY = strips.find((s) => !s.isFullyCut)?.yMm ?? 0;
+    const cutOffsetY = Math.max(0, absY - activeCutOriginY);
+    const parentStrip =
+      strips.find((s) => absY >= s.yMm && absY < s.yMm + s.heightMm) ||
+      strips[0];
+    const stripBottom = parentStrip.yMm + parentStrip.heightMm;
+    const excessHeight = Math.max(0, absY + defect.heightMm - stripBottom);
+
+    setPendingDefect({
+      id: defect.id,
+      stripIndex: parentStrip.index,
+      absoluteYMm: absY,
+      xMm: defect.xMm,
+      yMm: cutOffsetY,
+      widthMm: defect.widthMm,
+      heightMm: defect.heightMm,
+      reason: defect.reason,
+      isFullWidth: Boolean(defect.isFullWidth),
+      strategy: defect.strategy || 'defect_strip',
+      excessHeightMm: excessHeight,
+    });
+  };
+
+  const handleConfirmDefectModal = () => {
+    if (!pendingDefect) return;
+    const usableW = rollWidthMm - trimLeft - trimRight;
+    const strategy = pendingDefect.strategy || 'defect_strip';
+    const isEditing = Boolean(pendingDefect.id);
+    const targetDefectId = pendingDefect.id || `defect-${Date.now()}`;
+
+    const frozenCutStripsList = strips.filter(
+      (s) =>
+        s.isFullyCut ||
+        s.pieces.some((p) => p.task.isCut || (p.task as any).isSubmittedToBas)
+    );
+    const lastFrozen = frozenCutStripsList[frozenCutStripsList.length - 1];
+    const activeCutOriginY = lastFrozen
+      ? lastFrozen.yMm + lastFrozen.heightMm
+      : 0;
+
+    const inputY = Math.max(0, pendingDefect.yMm || 0);
+    const absY = activeCutOriginY + inputY;
+    const parentStrip =
+      strips.find((s) => absY >= s.yMm && absY < s.yMm + s.heightMm) ||
+      strips[0];
+
+    const defectToSave: FabricDefectZone = {
+      id: targetDefectId,
+      stripIndex: parentStrip ? parentStrip.index : pendingDefect.stripIndex || 1,
+      absoluteYMm: absY,
+      xMm: pendingDefect.isFullWidth ? trimLeft : pendingDefect.xMm,
+      yMm: inputY,
+      widthMm: pendingDefect.isFullWidth ? usableW : pendingDefect.widthMm,
+      heightMm: pendingDefect.heightMm,
+      reason: pendingDefect.reason,
+      isFullWidth: pendingDefect.isFullWidth,
+      strategy,
+      createdAt: new Date().toISOString(),
+    };
+
+    const updatedDefects = isEditing
+      ? defects.map((d) => (d.id === targetDefectId ? defectToSave : d))
+      : [...defects, defectToSave];
+
+    const frozenCutOnly = serializeStripsToSavedLayout(frozenCutStripsList);
+
+    const recalculatedStrips = calculateStripLayout({
+      activeTasks,
+      allTasks: tasks,
+      rollWidthMm,
+      trimLeft,
+      trimRight,
+      minRemnantWidthMm,
+      maxHeightDifferenceMm,
+      maxDefectExtensionMm,
+      defects: updatedDefects,
+      lockedStrips: frozenCutOnly,
+      bufferedTaskIds,
+    });
+
+    saveDefects(updatedDefects);
+    saveLockedLayout(serializeStripsToSavedLayout(recalculatedStrips));
+    setPendingDefect(null);
+    setIsDefectMode(false);
+  };
+
+  const activeFirstStrip = strips.find((s) => !s.isFullyCut) || strips[0];
+
+  return (
+    <div
+      ref={containerRef}
+      className={`bg-slate-950 border border-slate-800 rounded-3xl p-3 shadow-2xl flex flex-col gap-2.5 relative select-none ${
+        isFullscreen ? 'w-screen h-screen overflow-auto p-4' : ''
+      }`}
+    >
+      <CanvasBufferPanel
+        strips={strips}
+        activeTasksCount={activeTasks.length}
+        fabricName={fabricName}
+        rollWidthMm={rollWidthMm}
+        totalLengthMm={totalLengthMm}
+        canEditLayout={canEditLayout}
+        trimLeft={trimLeft}
+        trimRight={trimRight}
+        onLeftTrimChange={handleLeftTrimChange}
+        onRightTrimChange={handleRightTrimChange}
+        zoomScale={zoomScale}
+        onZoomChange={(updater) => setZoomScale(updater)}
+        onZoomReset={() => setZoomScale(1.0)}
+        isReadOnly={isReadOnly}
+        isBaselineLocked={isBaselineLocked}
+        isRevisionUnlocked={isRevisionUnlocked}
+        isDefectMode={isDefectMode}
+        onToggleDefectMode={() => setIsDefectMode(!isDefectMode)}
+        onRequestDefectUnlock={onRequestDefectUnlock}
+        isFullScreenActive={isFullScreenActive}
+        onToggleFullscreen={onToggleFullWorkspace || toggleFullscreen}
+        bufferedPieces={bufferedPieces}
+        otherAvailableRolls={otherAvailableRolls}
+        targetTransferRollId={targetTransferRollId}
+        onTargetTransferRollChange={setTargetTransferRollId}
+        onTransferBufferedToRoll={onTransferBufferedToRoll}
+        onRestoreToOriginalPlace={handleRestoreToOriginalPlace}
+        onRestoreToFreeSlot={handleRestoreToFreeSlot}
+        onRestoreToEndOfQueue={handleRestoreToEndOfQueue}
+        getCanvasRollId={getCanvasRollId}
+      />
+
+      {/* Стіл розкрою смуг з динамічною висотою з конструктора вигляду */}
+      <div className="w-full relative flex-1 min-h-0">
+        <div
+          ref={scrollContainerRef}
+          style={{
+            height: isFullScreenActive
+              ? '76vh'
+              : 'var(--ui-canvas-h, 64vh)',
+          }}
+          className="w-full border border-slate-800 rounded-2xl bg-slate-900/40 overflow-auto relative"
+        >
+          <div
+            style={{
+              width: `${100 * zoomScale}%`,
+              minWidth: '880px',
+              transition: 'width 0.12s ease-out',
+            }}
+          >
+            <CanvasStripSvgList
+              svgRef={svgRef}
+              rollWidthMm={rollWidthMm}
+              totalSchematicHeight={totalSchematicHeight}
+              trimLeft={trimLeft}
+              trimRight={trimRight}
+              rulerTicks={rulerTicks}
+              strips={strips}
+              defects={defects}
+              canEditLayout={canEditLayout}
+              isReadOnly={isReadOnly}
+              isDefectMode={isDefectMode}
+              maxRollLengthMm={maxRollLengthMm}
+              dragState={dragState}
+              drawingRect={drawingRect}
+              hoveredSwapTarget={hoveredSwapTarget}
+              hoveredInsertGapIndex={hoveredInsertGapIndex}
+              activeHoverStripInfo={activeHoverStripInfo}
+              onSvgPointerDown={handleSvgPointerDown}
+              onSvgPointerMove={handleSvgPointerMove}
+              onSvgPointerUp={handleSvgPointerUp}
+              onStartDrag={handleStartDrag}
+              onSendToBufferWithMeta={handleSendToBufferWithMeta}
+              onToggleRotate={onToggleRotate}
+              onInsertStrip={handleInsertStrip}
+              onDeleteEmptyStrip={handleDeleteEmptyStrip}
+              onOpenEditDefect={handleOpenEditDefect}
+              onRemoveDefect={handleRemoveDefect}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Нижня панель різу смуги */}
+      {activeFirstStrip &&
+        (() => {
+          const stripExceedsRoll = Boolean(
+            maxRollLengthMm &&
+              activeFirstStrip.yMm + activeFirstStrip.heightMm > maxRollLengthMm
+          );
+
+          return (
+            <div className="bg-slate-900/95 border border-slate-800 p-3 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-xl">
+              <div className="flex items-center gap-3">
+                <span className="p-2 bg-sky-500/20 text-sky-400 rounded-xl font-bold font-mono text-xs">
+                  Черга різу: Смуга #{activeFirstStrip.index}
+                </span>
+                <span className="text-xs text-slate-300">
+                  Загальна довжина розкладки:{' '}
+                  <b
+                    className={`font-mono text-sm ${
+                      maxRollLengthMm && totalLengthMm > maxRollLengthMm
+                        ? 'text-rose-400'
+                        : 'text-emerald-400'
+                    }`}
+                  >
+                    {(totalLengthMm / 1000).toFixed(2)} м
+                  </b>{' '}
+                  <span className="text-slate-500 font-mono">
+                    ({totalLengthMm} мм)
+                  </span>
+                </span>
+              </div>
+
+              {stripExceedsRoll &&
+              maxRollLengthMm &&
+              activeFirstStrip.yMm +
+                activeFirstStrip.heightMm -
+                maxRollLengthMm >
+                100 ? (
+                <div className="px-6 py-2.5 rounded-xl font-black text-xs bg-rose-950 border-2 border-rose-500 text-rose-300 shadow-lg flex items-center gap-2 animate-pulse">
+                  <span>🛑</span>
+                  <span>
+                    РІЗ ЗАБЛОКОВАНО: СМУГА ВИХОДИТЬ ЗА ДОВЖИНУ РУЛОНУ (
+                    {activeFirstStrip.yMm + activeFirstStrip.heightMm} &gt;{' '}
+                    {maxRollLengthMm} мм)
+                  </span>
+                </div>
+              ) : hasPendingPlanRequest ? (
+                <div className="px-6 py-2.5 rounded-xl font-black text-xs bg-amber-950 border-2 border-amber-500/80 text-amber-300 shadow-lg flex items-center gap-2 animate-pulse">
+                  <span>⏳</span>
+                  <span>РІЗ ЗАБЛОКОВАНО: ОЧІКУЄТЬСЯ ПОГОДЖЕННЯ ДИСПЕТЧЕРА</span>
+                </div>
+              ) : !isBaselineLocked ? (
+                <div className="px-6 py-2.5 rounded-xl font-black text-xs bg-slate-800 border-2 border-amber-500/80 text-amber-300 shadow-lg flex items-center gap-2">
+                  <span>🔒</span>
+                  <span>РІЗ ЗАБЛОКОВАНО: ЗАТВЕРДІТЬ ПЛАН ДЛЯ СТАРТУ</span>
+                </div>
+              ) : isReadOnly ? (
+                <button
+                  type="button"
+                  disabled
+                  className="px-6 py-2.5 rounded-xl font-black text-xs bg-slate-800 border border-slate-700 text-slate-500 cursor-not-allowed flex items-center gap-2"
+                >
+                  <span>🔒</span>
+                  <span>РІЗ ЗАБЛОКОВАНО (ДЕФІЦИТ ТКАНИНИ)</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveLockedLayout(serializeStripsToSavedLayout(strips));
+                    onSelectStrip(activeFirstStrip);
+                  }}
+                  className={`px-6 py-2.5 rounded-xl font-black text-xs tracking-wider transition-all shadow-lg flex items-center gap-2 cursor-pointer dunes-scaled-btn ${
+                    activeFirstStrip.isFullyCut
+                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
+                      : 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/30 active:scale-95'
+                  }`}
+                >
+                  <span>✂️</span>
+                  <span>
+                    {activeFirstStrip.isFullyCut
+                      ? `ПЕРЕГЛЯНУТИ СМУГУ №${activeFirstStrip.index}`
+                      : `ВІДРІЗАТИ СМУГУ №${activeFirstStrip.index} (${activeFirstStrip.heightMm} мм)`}
+                  </span>
+                </button>
+              )}
+            </div>
+          );
+        })()}
+
+      <DefectModal
+        pendingDefect={pendingDefect}
+        rollWidthMm={rollWidthMm}
+        trimLeft={trimLeft}
+        trimRight={trimRight}
+        maxAllowedExtensionMm={maxDefectExtensionMm}
+        onChange={(updated) => setPendingDefect(updated)}
+        onClose={() => setPendingDefect(null)}
+        onConfirm={handleConfirmDefectModal}
+      />
+    </div>
+  );
+};
+</file>
+
+<file path="src/components/cutter/canvas/StripFocusModal.tsx">
+import React, { useState, useEffect } from 'react';
+import type { CutStrip } from './InteractiveCuttingCanvas';
+import { getPrimaryOrderNumber, getSecondaryBasNumber } from '../../../utils/orderNumberHelper';
+
+interface StripFocusModalProps {
+  isOpen: boolean;
+  strip: CutStrip | null;
+  rollWidthMm: number;
+  fabricName?: string;
+  isReadOnly?: boolean;
+  minRemnantWidthMm?: number;
+  allowStripHeightAdjust?: boolean;
+  maxStripIncreaseMm?: number;
+  maxStripDecreaseMm?: number;
+  maxRollLengthMm?: number;
+  onAdjustStripHeight?: (stripIndex: number, deltaMm: number) => void;
+  onClose: () => void;
+  onTogglePieceCut: (taskId: string) => void;
+  onToggleRotate?: (taskId: string) => void;
+  onSaveRemnantToRack?: (widthMm: number, heightMm: number) => Promise<any> | void;
+  onReportRemnantScrap?: (widthMm: number, heightMm: number, reason: string) => void;
+  onCompleteTechnicalStrip?: (stripIndex: number) => void;
+}
+
+export const StripFocusModal: React.FC<StripFocusModalProps> = ({
+  isOpen,
+  strip,
+  rollWidthMm,
+  isReadOnly = false,
+  minRemnantWidthMm = 100,
+  allowStripHeightAdjust = false,
+  maxStripIncreaseMm = 150,
+  maxStripDecreaseMm = 50,
+  maxRollLengthMm,
+  onAdjustStripHeight,
+  onClose,
+  onTogglePieceCut,
+  onToggleRotate,
+  onSaveRemnantToRack,
+  onReportRemnantScrap,
+  onCompleteTechnicalStrip,
+}) => {
+  const [remnantDecisions, setRemnantDecisions] = useState<
+    Record<number, { status: 'saved' | 'scrap'; code?: string; reason?: string }>
+  >({});
+  const [scrapReasons, setScrapReasons] = useState<Record<number, string>>({});
+  const [customDeltaInput, setCustomDeltaInput] = useState<string>('0');
+
+  useEffect(() => {
+    setRemnantDecisions({});
+    setScrapReasons({});
+    if (strip) {
+      setCustomDeltaInput(String(strip.zebraAdjustMm || 0));
+    }
+  }, [strip?.id, strip?.index, strip?.zebraAdjustMm, isOpen]);
+
+  if (!isOpen || !strip) return null;
+
+  const totalPieces = strip.pieces.length;
+  const cutPiecesCount = strip.pieces.filter((p) => p.task.isCut).length;
+  const isFullyCut =
+    totalPieces > 0 ? cutPiecesCount === totalPieces : Boolean(strip.isFullyCut);
+
+  const currentAdjustMm = Number(strip.zebraAdjustMm || 0);
+  const baseHeightMm = Number(strip.baseHeightMm || strip.heightMm - currentAdjustMm);
+
+  const minSafeMarginMm = strip.pieces.reduce((minMargin, p) => {
+    const origCutH = p.baseHeightMm || p.heightMm;
+    const pureOrderH = p.task.orderHeightMm || origCutH - 150;
+    const availableMargin = Math.max(0, origCutH - pureOrderH);
+    return Math.min(minMargin, availableMargin);
+  }, maxStripDecreaseMm);
+
+  const effectiveMaxDecreaseMm = Math.min(maxStripDecreaseMm, minSafeMarginMm);
+  const effectiveMaxIncreaseMm = Math.max(0, maxStripIncreaseMm);
+
+  const stripBaseEndMm = (strip.yMm || 0) + baseHeightMm;
+  const rollShortageForBaseMm =
+    maxRollLengthMm && stripBaseEndMm > maxRollLengthMm
+      ? Math.round(stripBaseEndMm - maxRollLengthMm)
+      : 0;
+  const canRescueRollShortageWithMargin =
+    rollShortageForBaseMm > 0 && rollShortageForBaseMm <= effectiveMaxDecreaseMm;
+
+  const applyDeltaChange = (rawDelta: number) => {
+    if (!onAdjustStripHeight || isReadOnly) return;
+    const clamped = Math.max(
+      -effectiveMaxDecreaseMm,
+      Math.min(effectiveMaxIncreaseMm, Math.round(rawDelta))
+    );
+    setCustomDeltaInput(String(clamped));
+    onAdjustStripHeight(strip.index, clamped);
+  };
+
+  const quickPresets = [-50, -30, -20, -10, 0, 10, 20, 30, 50, 80, 100].filter(
+    (val) => val >= -effectiveMaxDecreaseMm && val <= effectiveMaxIncreaseMm
+  );
+
+  const remnantZones =
+    strip.remnants && strip.remnants.length > 0
+      ? strip.remnants.map((r, idx) => ({
+          idx,
+          widthMm: r.widthMm,
+          label: r.label,
+          isUsableByDefault: r.widthMm >= minRemnantWidthMm,
+        }))
+      : strip.remnantWidthMm > 0
+      ? [
+          {
+            idx: 0,
+            widthMm: strip.remnantWidthMm,
+            label: `Залишок: ${strip.remnantWidthMm} мм`,
+            isUsableByDefault: strip.remnantWidthMm >= minRemnantWidthMm,
+          },
+        ]
+      : [];
+
+  const handleSaveToRack = async (zoneIdx: number, widthMm: number) => {
+    if (!onSaveRemnantToRack || isReadOnly) return;
+    try {
+      const res = await onSaveRemnantToRack(widthMm, strip.heightMm);
+      const assignedCode = res?.code || `#З-${Date.now().toString().slice(-4)}`;
+      setRemnantDecisions((prev) => ({
+        ...prev,
+        [zoneIdx]: { status: 'saved', code: assignedCode },
+      }));
+    } catch {
+      // помилка вже обробляється у батьківському компоненті
+    }
+  };
+
+  const handleMarkAsScrap = (zoneIdx: number, widthMm: number) => {
+    if (isReadOnly) return;
+    const reason = scrapReasons[zoneIdx] || 'Замʼятий край / пошкодження полотна';
+    if (onReportRemnantScrap) {
+      onReportRemnantScrap(widthMm, strip.heightMm, reason);
+    }
+    setRemnantDecisions((prev) => ({
+      ...prev,
+      [zoneIdx]: { status: 'scrap', reason },
+    }));
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-6 select-none animate-fadeIn">
+      <div className="bg-slate-900 border-2 border-sky-500/80 rounded-3xl max-w-6xl w-full flex flex-col shadow-2xl overflow-hidden max-h-[95vh]">
+        {/* Шапка модального вікна */}
+        <div className="p-4 sm:p-5 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="p-2.5 bg-sky-600/20 border border-sky-500/40 rounded-2xl text-2xl">
+              ✂️
+            </span>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xl font-black text-white tracking-wide">
+                  РОЗПУСК СМУГИ №{strip.index}
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 font-mono text-xs font-bold">
+                  Фактична витяжка: {strip.heightMm} мм
+                </span>
+                {currentAdjustMm !== 0 && (
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full font-mono text-xs font-black border ${
+                      currentAdjustMm > 0
+                        ? 'bg-emerald-950 border-emerald-500 text-emerald-300'
+                        : 'bg-amber-950 border-amber-500 text-amber-300'
+                    }`}
+                  >
+                    {currentAdjustMm > 0
+                      ? `🦓 На сітку: +${currentAdjustMm} мм (база: ${baseHeightMm} мм)`
+                      : `⚡ З намотки: ${currentAdjustMm} мм (база: ${baseHeightMm} мм)`}
+                  </span>
+                )}
+                {isReadOnly && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 font-bold text-xs">
+                    🔒 Тільки перегляд (Дефіцит)
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {isReadOnly
+                  ? 'Попередній перегляд схеми розпуску. Різ заблоковано до появи тканини на складі.'
+                  : 'Відокремте смугу ножем від рулону, виконайте поздовжні різи та зафіксуйте залишки.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="bg-slate-900 px-4 py-2 rounded-xl border border-slate-800 text-right">
+              <span className="text-[11px] text-slate-400 block">Прогрес смуги:</span>
+              <span
+                className={`text-base font-black font-mono ${
+                  isFullyCut ? 'text-emerald-400' : 'text-sky-400'
+                }`}
+              >
+                {cutPiecesCount} / {totalPieces} готово
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-3 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-sm font-bold transition-colors cursor-pointer"
+            >
+              ✕ До рулону
+            </button>
+          </div>
+        </div>
+
+        {/* Робоча зона смуги */}
+        <div className="p-4 sm:p-6 overflow-y-auto space-y-6 flex-1 bg-slate-950/40">
+          {allowStripHeightAdjust && !isReadOnly && onAdjustStripHeight && (
+            <div className="bg-gradient-to-r from-slate-900 via-sky-950/40 to-amber-950/30 border-2 border-sky-500/70 rounded-2xl p-4 shadow-xl space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-xl">🦓</span>
+                  <div>
+                    <h3 className="text-xs font-black uppercase tracking-wider text-sky-300">
+                      Підгонка висоти смуги під сітку День-Ніч / запас намотки (без погодження диспетчера)
+                    </h3>
+                    <p className="text-[11px] text-slate-300">
+                      Дозволено на столі: збільшення під сітку до{' '}
+                      <b className="text-emerald-400 font-mono">+{effectiveMaxIncreaseMm} мм</b> | зменшення за рахунок намотки до{' '}
+                      <b className="text-amber-300 font-mono">−{effectiveMaxDecreaseMm} мм</b>. План і списання в 1С оновлюються автоматично.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 font-mono text-xs">
+                  <span className="text-slate-400">База:</span>
+                  <b className="text-slate-200">{baseHeightMm} мм</b>
+                  <span className="text-slate-600">➔</span>
+                  <span className="text-slate-400">Факт:</span>
+                  <b className="text-amber-300 text-sm">{strip.heightMm} мм</b>
+                </div>
+              </div>
+
+              {canRescueRollShortageWithMargin && currentAdjustMm > -rollShortageForBaseMm && (
+                <div className="p-2.5 bg-amber-950/70 border border-amber-500 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-amber-200">
+                    ⚠️ До фізичного кінця рулону не вистачає <b>{rollShortageForBaseMm} мм</b>. Ви можете взяти їх із запасу намотки на трубу:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => applyDeltaChange(-rollShortageForBaseMm)}
+                    className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-xs cursor-pointer shadow-md"
+                  >
+                    🎯 Підігнати під залишок рулону (−{rollShortageForBaseMm} мм з намотки)
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {quickPresets.map((preset) => {
+                    const isSelected = currentAdjustMm === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => applyDeltaChange(preset)}
+                        className={`px-2.5 py-1.5 rounded-xl font-mono text-xs font-black border transition-all cursor-pointer ${
+                          isSelected
+                            ? preset === 0
+                              ? 'bg-sky-600 border-sky-400 text-white shadow-md'
+                              : preset > 0
+                              ? 'bg-emerald-600 border-emerald-400 text-white shadow-md'
+                              : 'bg-amber-600 border-amber-400 text-slate-950 shadow-md'
+                            : preset < 0
+                            ? 'bg-slate-950 hover:bg-amber-950/60 border-amber-800/70 text-amber-300'
+                            : preset > 0
+                            ? 'bg-slate-950 hover:bg-emerald-950/60 border-emerald-800/70 text-emerald-300'
+                            : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        {preset > 0 ? `+${preset} мм` : preset === 0 ? '0 (База)' : `${preset} мм`}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-2 bg-slate-950 px-3 py-1 rounded-xl border border-slate-800 text-xs">
+                  <span className="text-slate-400 font-semibold">Точно (мм):</span>
+                  <input
+                    type="number"
+                    min={-effectiveMaxDecreaseMm}
+                    max={effectiveMaxIncreaseMm}
+                    value={customDeltaInput}
+                    onChange={(e) => setCustomDeltaInput(e.target.value)}
+                    onBlur={() => applyDeltaChange(Number(customDeltaInput) || 0)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        applyDeltaChange(Number(customDeltaInput) || 0);
+                      }
+                    }}
+                    className="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-center font-mono font-black text-amber-300 focus:outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => applyDeltaChange(Number(customDeltaInput) || 0)}
+                    className="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-lg text-xs cursor-pointer"
+                  >
+                    Застосувати
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 1. Полотна виробів */}
+          <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800 shadow-inner space-y-3">
+            <div className="text-xs font-semibold text-slate-400 flex justify-between items-center">
+              <span>Схема поздовжнього розкрою (зліва направо):</span>
+              <span className="font-mono text-slate-500">Ширина тканини: {rollWidthMm} мм</span>
+            </div>
+
+            {strip.pieces.length === 0 ? (
+              <div className="p-5 bg-slate-900 border border-amber-500/60 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div>
+                  <span className="text-xs font-black uppercase text-amber-300 tracking-wider block">
+                    ✂️ Технічна смуга / Зона обходу браку ({strip.heightMm} мм)
+                  </span>
+                  <p className="text-xs text-slate-300 mt-1">
+                    У цій смузі немає цілих полотен замовлень. Відокремте смугу ножем та збережіть ділові залишки з кишень на стелаж нижче.
+                  </p>
+                </div>
+                {onCompleteTechnicalStrip && (
+                  <button
+                    type="button"
+                    disabled={isReadOnly || strip.isFullyCut}
+                    onClick={() => onCompleteTechnicalStrip(strip.index)}
+                    className={`px-5 py-3 rounded-xl font-black text-xs whitespace-nowrap transition-all cursor-pointer ${
+                      strip.isFullyCut
+                        ? 'bg-emerald-950 border border-emerald-600 text-emerald-300'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/30 active:scale-95'
+                    }`}
+                  >
+                    {strip.isFullyCut ? '✓ Технічну смугу відрізано' : '✂️ Відокремити технічну смугу (Відрізано)'}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {strip.pieces.map((piece, pIdx) => {
+                  const isCut = piece.task.isCut;
+                  const isUrgent = Boolean(piece.task.isUrgent);
+                  const orderedW = piece.task.orderWidthMm || piece.widthMm;
+                  const orderedH = piece.task.orderHeightMm || piece.heightMm;
+                  const taskMeta = piece.task as any;
+                  const canRotate = Boolean(
+                    piece.task.allowRotation && !isCut && !isReadOnly && onToggleRotate
+                  );
+                  const marginReduced = Number(piece.marginReducedMm || 0);
+                  const plisseStepMm = Number(piece.task.plisseStepMm || 0);
+                  const plisseFoldsCount =
+                    plisseStepMm > 0
+                      ? Math.ceil(piece.heightMm / (plisseStepMm * 2) - 1e-9)
+                      : Number(piece.task.plisseFoldsCount || 0);
+
+                  return (
+                    <div
+                      key={piece.task.id}
+                      className={`relative p-5 rounded-2xl border-2 transition-all flex flex-col justify-between gap-4 ${
+                        isCut
+                          ? 'bg-emerald-950/40 border-emerald-600/70'
+                          : isUrgent
+                          ? 'bg-red-950/40 border-red-500 shadow-xl shadow-red-950/40 ring-2 ring-red-500/60'
+                          : 'bg-slate-900 border-slate-700 hover:border-sky-500 shadow-lg'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex justify-between items-start gap-2 border-b border-slate-800/80 pb-2">
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono font-black text-sky-400 text-sm block">
+                                Замовлення: #{getPrimaryOrderNumber(piece.task)}
+                              </span>
+                              {getSecondaryBasNumber(piece.task) && (
+                                <span className="text-[11px] font-mono text-slate-400">
+                                  ({getSecondaryBasNumber(piece.task)})
+                                </span>
+                              )}
+                              {isUrgent && (
+                                <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-black text-[11px] animate-pulse flex items-center gap-1 shadow-md shadow-red-600/50">
+                                  🔥 ТЕРМІНОВО ⚡
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-xs text-slate-300 font-semibold flex items-center gap-1 mt-0.5">
+                              <span>👤</span> {piece.task.customerName || 'Покупець'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {canRotate && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleRotate && onToggleRotate(piece.task.id)}
+                                className="px-2 py-1 rounded-lg bg-sky-950 border border-sky-600 hover:bg-sky-900 text-sky-300 text-xs font-bold transition-all cursor-pointer"
+                                title="Повернути полотно на 90°"
+                              >
+                                🔄 90°
+                              </button>
+                            )}
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                              #{pIdx + 1}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5 p-2 bg-slate-950/90 rounded-xl border border-slate-800 text-xs flex items-center justify-between">
+                          <span className="text-slate-300 font-mono">
+                            {taskMeta?.queueRank === 1
+                              ? '🟢 Місце №1 (Крайнє ліве)'
+                              : `👉 Класти після: #${taskMeta?.prevOrderNumber || 'сусіднього'}`}
+                          </span>
+                          {piece.task.isRotated90 && (
+                            <span className="px-1.5 py-0.2 rounded bg-sky-900 text-sky-200 text-[10px] font-bold">
+                              🔄 Повернуто 90°
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-sm font-bold text-white mt-2 leading-snug">
+                          {piece.task.productName}
+                        </p>
+
+                        <div className="mt-1 text-xs font-bold text-amber-300 font-mono">
+                          🪟 Виріб (чистий): {orderedW} × {orderedH} мм
+                        </div>
+
+                        <div className="mt-2 p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-1">
+                          <span className="text-[10px] text-slate-400 block uppercase tracking-wider">
+                            Розмір чистового різу (з намоткою / припуском):
+                          </span>
+                          <span className="text-2xl font-black text-white font-mono tracking-tight block">
+                            {piece.widthMm} <span className="text-sky-400">×</span> {piece.heightMm}{' '}
+                            <span className="text-xs text-slate-400 font-sans">мм</span>
+                          </span>
+                          {marginReduced > 0 && (
+                            <span className="inline-block px-2 py-0.5 rounded bg-amber-950 border border-amber-600 text-amber-300 font-mono font-bold text-[10px]">
+                              ⚡ Запас намотки зменшено на −{marginReduced} мм (база: {piece.baseHeightMm} мм)
+                            </span>
+                          )}
+
+                          {plisseFoldsCount > 0 && (
+                            <div className="mt-2 p-2.5 rounded-xl bg-emerald-950/90 border-2 border-emerald-400 flex items-center justify-between gap-2">
+                              <div>
+                                <span className="text-[10px] font-bold uppercase text-emerald-300 block">
+                                  🪗 Відрахувати в коробці ({plisseStepMm}+{plisseStepMm} мм):
+                                </span>
+                                <span className="text-2xl font-black font-mono text-white">
+                                  {plisseFoldsCount} складок
+                                </span>
+                              </div>
+                              <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-emerald-600 font-mono text-xs font-black text-amber-300">
+                                Ширина: {piece.widthMm} мм
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={() => !isReadOnly && onTogglePieceCut(piece.task.id)}
+                        className={`w-full py-3.5 rounded-xl font-black text-sm tracking-wide transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer ${
+                          isReadOnly
+                            ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                            : isCut
+                            ? 'bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-600/50 active:scale-95'
+                            : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/30 active:scale-95'
+                        }`}
+                      >
+                        <span>{isCut ? '↩' : '✂️'}</span>
+                        <span>{isCut ? 'СКАСУВАТИ ВІДМІТКУ' : 'ВІДРІЗАНО'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Відомість здачі вільних ділянок та залишків смуги */}
+          {remnantZones.length > 0 && (
+            <div className="bg-slate-950 p-5 rounded-2xl border border-amber-500/60 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xl">♻️</span>
+                  <div>
+                    <h3 className="text-sm font-black text-white uppercase tracking-wider">
+                      Відомість здачі залишків смуги №{strip.index}
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Норматив ділового відходу верстата: <b className="text-amber-400">≥ {minRemnantWidthMm} мм</b>.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-mono text-slate-400 bg-slate-900 px-2.5 py-1 rounded-xl border border-slate-800">
+                  Зон залишку: {remnantZones.length}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {remnantZones.map((zone) => {
+                  const decision = remnantDecisions[zone.idx];
+                  const areaM2 = ((zone.widthMm * strip.heightMm) / 1_000_000).toFixed(3);
+
+                  return (
+                    <div
+                      key={zone.idx}
+                      className={`p-4 rounded-2xl border transition-all flex flex-col justify-between gap-3 ${
+                        decision?.status === 'saved'
+                          ? 'bg-emerald-950/40 border-emerald-600 text-emerald-200'
+                          : decision?.status === 'scrap'
+                          ? 'bg-rose-950/30 border-rose-600 text-rose-200'
+                          : zone.isUsableByDefault
+                          ? 'bg-slate-900 border-amber-500/80 shadow-md'
+                          : 'bg-slate-900/60 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex justify-between items-start">
+                          <div>
+                            <span className="text-[10px] uppercase font-bold tracking-wider block text-slate-400">
+                              {zone.isUsableByDefault ? '🟢 Розраховано як діловий' : '⚪ Технічний відхід'}
+                            </span>
+                            <span className="text-xl font-mono font-black text-white mt-0.5 block">
+                              {zone.widthMm} × {strip.heightMm} мм{' '}
+                              <span className="text-xs text-slate-400 font-sans">({areaM2} м²)</span>
+                            </span>
+                          </div>
+
+                          {decision?.status === 'saved' && (
+                            <span className="px-2.5 py-1 rounded-lg bg-emerald-900 border border-emerald-500 text-emerald-200 text-xs font-mono font-bold">
+                              ✓ {decision.code}
+                            </span>
+                          )}
+                          {decision?.status === 'scrap' && (
+                            <span className="px-2.5 py-1 rounded-lg bg-rose-900 border border-rose-500 text-rose-200 text-xs font-bold">
+                              🗑️ Списано в брухт
+                            </span>
+                          )}
+                        </div>
+
+                        {zone.isUsableByDefault && !decision && (
+                          <div className="mt-3 space-y-1">
+                            <label className="text-[10px] text-slate-400 block font-semibold">
+                              Причина списання в брухт (якщо не кладеться на стелаж):
+                            </label>
+                            <select
+                              value={scrapReasons[zone.idx] || ''}
+                              onChange={(e) =>
+                                setScrapReasons((prev) => ({ ...prev, [zone.idx]: e.target.value }))
+                              }
+                              className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 text-xs text-white focus:outline-none"
+                            >
+                              <option value="Замʼятий край / пошкодження полотна">❌ Замʼятий край / деформація</option>
+                              <option value="Затяжка нитки / пляма">🧵 Затяжка нитки / пляма на залишку</option>
+                              <option value="Косий зріз рулону">✂️ Косий зріз рулону</option>
+                              <option value="Нестандартний розмір">📦 Неліквідний обрізок</option>
+                            </select>
+                          </div>
+                        )}
+                      </div>
+
+                      {!decision && zone.isUsableByDefault && (
+                        <div className="flex items-center gap-2 pt-2 border-t border-slate-800">
+                          <button
+                            type="button"
+                            disabled={isReadOnly}
+                            onClick={() => handleSaveToRack(zone.idx, zone.widthMm)}
+                            className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition-all shadow-md cursor-pointer active:scale-95"
+                          >
+                            🏷️ На стелаж (Зберегти)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isReadOnly}
+                            onClick={() => handleMarkAsScrap(zone.idx, zone.widthMm)}
+                            className="px-3.5 py-2 bg-slate-800 hover:bg-rose-900 text-rose-300 font-bold rounded-xl text-xs transition-all border border-slate-700 cursor-pointer"
+                          >
+                            🗑️ У брухт
+                          </button>
+                        </div>
+                      )}
+
+                      {!decision && !zone.isUsableByDefault && (
+                        <div className="text-[11px] text-slate-500 italic pt-1 border-t border-slate-800">
+                          Ширина менша за норматив верстата ({minRemnantWidthMm} мм). Автоматично списується як брухт.
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Нижня панель */}
+        <div className="p-4 bg-slate-950 border-t border-slate-800 flex justify-between items-center">
+          <span className="text-xs text-slate-400">
+            {isFullyCut ? '✅ Усі вироби цієї смуги відрізано.' : 'Відмічайте кожне готове полотно після чистового різу.'}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-6 py-2.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-xl text-xs transition-colors cursor-pointer"
+          >
+            До загальної карти
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+</file>
+
+</files>
