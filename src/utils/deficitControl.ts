@@ -10,6 +10,7 @@ import { extractProduct2DFabrics } from './multiFabricExtractor';
 import { parseSpecificationComponents } from './specificationParser';
 import { classifyMaterialByRouteFolders, isFolderInTreeSet } from './routeEngine';
 import { calculate2DCutting, type FabricCutPiece } from '../modules/cutting/cutting2d';
+import { getPrimaryOrderNumber } from './orderNumberHelper';
 
 export type DispatcherPeriodPreset =
   | 'today'
@@ -132,6 +133,42 @@ export function isMaterialDeficitControlled(
   return true;
 }
 
+function isSpecItemFabric(
+  item: { itemId?: string; material?: string; category?: string },
+  matCategory: 'fabric' | 'profile' | 'hardware',
+  fabricSlots: Array<{ matchedItemId?: string; materialName?: string; fabricName?: string }>
+): boolean {
+  if (matCategory === 'fabric') return true;
+  const catLower = (item.category || '').trim().toLowerCase();
+  if (
+    catLower === 'fabric' ||
+    catLower === 'тканина' ||
+    catLower === 'ткань' ||
+    catLower === 'тканини'
+  ) {
+    return true;
+  }
+  if (fabricSlots.length > 0) {
+    const normItemMat = normalizeText(item.material || '');
+    return fabricSlots.some((slot) => {
+      if (item.itemId && slot.matchedItemId && item.itemId === slot.matchedItemId) return true;
+      if (normItemMat.length >= 2) {
+        const normSlotMat = normalizeText(slot.materialName || '');
+        const normSlotFab = normalizeText(slot.fabricName || '');
+        if (normSlotMat && normSlotMat === normItemMat) return true;
+        if (
+          normSlotFab &&
+          (normSlotFab === normItemMat || normSlotFab.startsWith(`${normItemMat} `))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+  return false;
+}
+
 /**
  * Оцінює забезпеченість одного замовлення матеріалами з урахуванням правил контролю дефіциту BAS.
  * Ігноровані папки/позиції не блокують запуск і не переводять замовлення в дефіцит.
@@ -165,14 +202,19 @@ export function evaluateOrderStockStatus(
     const specItems = parseSpecificationComponents(rawComponents, productQty);
 
     specItems.forEach((item) => {
-      const matCategory = classifyMaterialByRouteFolders({
-        itemId: item.itemId,
-        groupId: item.groupId,
-        materialName: item.material,
-        unit: item.unit,
-      });
+      const matCategory = classifyMaterialByRouteFolders(
+        {
+          itemId: item.itemId,
+          groupId: item.groupId,
+          materialName: item.material,
+          unit: item.unit,
+        },
+        settings,
+        catalogItems,
+        catalogGroups
+      );
 
-      if (matCategory === 'fabric') {
+      if (isSpecItemFabric(item, matCategory, fabricSlots)) {
         if (fabricSlots.length >= 2) {
           if (multiFabricSlotsAdded) return;
           multiFabricSlotsAdded = true;
@@ -566,4 +608,409 @@ export function formatPeriodShortLabel(filter?: DispatcherPeriodFilter): string 
     default:
       return 'Весь час';
   }
+}
+
+export interface DeficitMaterialOrderRef {
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  requiredQty: number;
+}
+
+export interface DeficitMaterialBreakdownItem {
+  materialName: string;
+  materialCategory: 'fabric' | 'profile' | 'hardware' | 'other';
+  unit: string;
+  totalRequired: number;
+  productionStock: number;
+  mainStock: number;
+  storageStocks: Record<string, number>;
+  shortageInShop: number;
+  shortageEverywhere: number;
+  kind: 'needs_transfer' | 'absolute_deficit';
+  orders: DeficitMaterialOrderRef[];
+}
+
+function estimateFabricMeters(pieces: FabricCutPiece[]): number {
+  if (pieces.length === 0) return 0;
+  try {
+    const cut2D = calculate2DCutting(pieces, {
+      rollWidthMm: 2000,
+      edgeTrimMm: 10,
+      maxHeightDifferenceMm: 300,
+      minRemnantWidthMm: 100,
+      maxRemnantWidthMm: 400,
+    });
+    return Number(cut2D.totalConsumedMeters.toFixed(2));
+  } catch {
+    return Number(pieces.reduce((acc, p) => acc + p.heightMm / 1000, 0).toFixed(2));
+  }
+}
+
+/**
+ * Будує зведення по контрольованих дефіцитних матеріалах у розрізі замовлень:
+ * повертає тільки матеріали, яких не вистачає в цеху (productionStock < totalRequired),
+ * із переліком конкретних заблокованих замовлень та потребою кожного.
+ */
+export function buildDeficitMaterialsBreakdown(
+  orders: ProductionOrder[],
+  stock: StockItem[],
+  settings: TechnologySettings,
+  catalogItems: CatalogItem[],
+  catalogGroups: CatalogGroup[]
+): DeficitMaterialBreakdownItem[] {
+  const fabricByMaterial: Record<
+    string,
+    {
+      displayName: string;
+      allPieces: FabricCutPiece[];
+      byOrder: Record<
+        string,
+        { orderNumber: string; customerName: string; pieces: FabricCutPiece[] }
+      >;
+    }
+  > = {};
+
+  const otherByMaterial: Record<
+    string,
+    {
+      displayName: string;
+      category: 'profile' | 'hardware' | 'other';
+      unit: string;
+      totalRequired: number;
+      byOrder: Record<
+        string,
+        { orderNumber: string; customerName: string; qty: number }
+      >;
+    }
+  > = {};
+
+  orders.forEach((order) => {
+    const ordNum = getPrimaryOrderNumber(order);
+    const custName = order.customerName || 'Покупець';
+
+    (order.products || []).forEach((prod) => {
+      const variantText = prod.variant || '';
+      const productName = prod.name || '';
+      const productQty = Math.max(1, prod.quantity || 1);
+      const parsedFabric = parseFabricFromVariant(variantText, productName);
+      const fabricSlots = extractProduct2DFabrics(prod, settings, catalogItems, catalogGroups);
+      let multiFabricSlotsAdded = false;
+      let singleFabricHandled = false;
+
+      const pushFabricPieces = (
+        fabricDisplay: string,
+        itemId: string | undefined,
+        groupId: string | undefined,
+        rawName: string,
+        piecesToPush: FabricCutPiece[]
+      ) => {
+        if (
+          !isMaterialDeficitControlled(
+            { itemId, groupId, materialName: rawName || fabricDisplay },
+            settings,
+            catalogItems,
+            catalogGroups
+          )
+        ) {
+          return;
+        }
+        const key = `Тканина ${fabricDisplay}`;
+        if (!fabricByMaterial[key]) {
+          fabricByMaterial[key] = {
+            displayName: key,
+            allPieces: [],
+            byOrder: {},
+          };
+        }
+        if (!fabricByMaterial[key].byOrder[order.id]) {
+          fabricByMaterial[key].byOrder[order.id] = {
+            orderNumber: ordNum,
+            customerName: custName,
+            pieces: [],
+          };
+        }
+        fabricByMaterial[key].allPieces.push(...piecesToPush);
+        fabricByMaterial[key].byOrder[order.id].pieces.push(...piecesToPush);
+      };
+
+      const rawComponents = prod.components || (prod as any).items || [];
+      const specItems = parseSpecificationComponents(rawComponents, productQty);
+
+      specItems.forEach((item) => {
+        const matCategory = classifyMaterialByRouteFolders(
+          {
+            itemId: item.itemId,
+            groupId: item.groupId,
+            materialName: item.material,
+            unit: item.unit,
+          },
+          settings,
+          catalogItems,
+          catalogGroups
+        );
+
+        if (isSpecItemFabric(item, matCategory, fabricSlots)) {
+          if (fabricSlots.length >= 2) {
+            if (multiFabricSlotsAdded) return;
+            multiFabricSlotsAdded = true;
+            fabricSlots.forEach((slot) => {
+              const pcs: FabricCutPiece[] = [];
+              for (let q = 0; q < productQty; q++) {
+                pcs.push({
+                  id: `${order.id}-${prod.id}-slot${slot.slotIndex}-${q}`,
+                  orderId: order.id,
+                  orderNumber: order.number,
+                  productName: `${prod.name} [${slot.slotIndex}/${slot.totalSlots}]`,
+                  widthMm: slot.cutWidthMm,
+                  heightMm: slot.cutHeightMm,
+                });
+              }
+              pushFabricPieces(
+                slot.fabricName,
+                slot.matchedItemId || item.itemId,
+                slot.folderId || item.groupId,
+                slot.materialName || slot.fabricName,
+                pcs
+              );
+            });
+            return;
+          }
+
+          singleFabricHandled = true;
+          const slot0 = fabricSlots[0];
+          const fabricDisplay = slot0?.fabricName
+            ? slot0.fabricName
+            : parsedFabric
+            ? parsedFabric.fabricName
+            : item.variant || item.material || 'Тканина';
+          const cutWidth = slot0?.cutWidthMm
+            ? slot0.cutWidthMm
+            : parsedFabric?.cutWidthM
+            ? Math.round(parsedFabric.cutWidthM * 1000)
+            : 1000;
+          const cutHeight = slot0?.cutHeightMm
+            ? slot0.cutHeightMm
+            : parsedFabric?.cutHeightM
+            ? Math.round(parsedFabric.cutHeightM * 1000)
+            : 1500;
+          const pcs: FabricCutPiece[] = [];
+          for (let q = 0; q < productQty; q++) {
+            pcs.push({
+              id: `${order.id}-${prod.id}-${q}`,
+              orderId: order.id,
+              orderNumber: order.number,
+              productName: prod.name,
+              widthMm: cutWidth,
+              heightMm: cutHeight,
+            });
+          }
+          pushFabricPieces(
+            fabricDisplay,
+            slot0?.matchedItemId || item.itemId,
+            slot0?.folderId || item.groupId,
+            slot0?.materialName || fabricDisplay,
+            pcs
+          );
+        } else {
+          if (
+            !isMaterialDeficitControlled(
+              {
+                itemId: item.itemId,
+                groupId: item.groupId,
+                materialName: item.material,
+              },
+              settings,
+              catalogItems,
+              catalogGroups
+            )
+          ) {
+            return;
+          }
+          const key = item.variant ? `${item.material} (${item.variant})` : item.material;
+          const cat: 'profile' | 'hardware' | 'other' =
+            matCategory === 'profile' || item.category === 'profile' ? 'profile' : 'hardware';
+          if (!otherByMaterial[key]) {
+            otherByMaterial[key] = {
+              displayName: key,
+              category: cat,
+              unit: item.unit || 'шт',
+              totalRequired: 0,
+              byOrder: {},
+            };
+          }
+          otherByMaterial[key].totalRequired += item.totalQuantity;
+          if (!otherByMaterial[key].byOrder[order.id]) {
+            otherByMaterial[key].byOrder[order.id] = {
+              orderNumber: ordNum,
+              customerName: custName,
+              qty: 0,
+            };
+          }
+          otherByMaterial[key].byOrder[order.id].qty += item.totalQuantity;
+        }
+      });
+
+      if (!singleFabricHandled && !multiFabricSlotsAdded && fabricSlots.length > 0) {
+        fabricSlots.forEach((slot) => {
+          const pcs: FabricCutPiece[] = [];
+          for (let q = 0; q < productQty; q++) {
+            pcs.push({
+              id: `${order.id}-${prod.id}-fb-${slot.slotIndex}-${q}`,
+              orderId: order.id,
+              orderNumber: order.number,
+              productName: prod.name,
+              widthMm: slot.cutWidthMm,
+              heightMm: slot.cutHeightMm,
+            });
+          }
+          pushFabricPieces(
+            slot.fabricName,
+            slot.matchedItemId,
+            slot.folderId,
+            slot.materialName || slot.fabricName,
+            pcs
+          );
+        });
+      }
+    });
+  });
+
+  const results: DeficitMaterialBreakdownItem[] = [];
+
+  Object.entries(fabricByMaterial).forEach(([fabricName, entry]) => {
+    const totalRequired = estimateFabricMeters(entry.allPieces);
+    const cleanFabric = fabricName.replace(/^тканин[аи]\s+|^ткань\s+/i, '').trim().toLowerCase();
+    const stockItem = Array.isArray(stock)
+      ? stock.find((s) => {
+          if (!s || !s.name) return false;
+          const sClean = s.name.replace(/^тканин[аи]\s+|^ткань\s+/i, '').trim().toLowerCase();
+          return (
+            sClean === cleanFabric ||
+            sClean.includes(cleanFabric) ||
+            cleanFabric.includes(sClean)
+          );
+        })
+      : undefined;
+
+    const productionStock = Number((stockItem?.productionStock ?? 0).toFixed(2));
+    const mainStock = Number((stockItem?.mainStock ?? 0).toFixed(2));
+    if (productionStock >= totalRequired) return;
+
+    const shortageInShop = Number(Math.max(0, totalRequired - productionStock).toFixed(2));
+    const shortageEverywhere = Number(
+      Math.max(0, totalRequired - (productionStock + mainStock)).toFixed(2)
+    );
+
+    const orderRefs: DeficitMaterialOrderRef[] = Object.entries(entry.byOrder)
+      .map(([orderId, info]) => ({
+        orderId,
+        orderNumber: info.orderNumber,
+        customerName: info.customerName,
+        requiredQty: estimateFabricMeters(info.pieces),
+      }))
+      .sort((a, b) => b.requiredQty - a.requiredQty);
+
+    results.push({
+      materialName: fabricName,
+      materialCategory: 'fabric',
+      unit: 'пог.м',
+      totalRequired,
+      productionStock,
+      mainStock,
+      storageStocks: stockItem?.storageStocks || {},
+      shortageInShop,
+      shortageEverywhere,
+      kind: shortageEverywhere > 0 ? 'absolute_deficit' : 'needs_transfer',
+      orders: orderRefs,
+    });
+  });
+
+  Object.entries(otherByMaterial).forEach(([materialName, entry]) => {
+    const totalRequired = Number(entry.totalRequired.toFixed(2));
+    const fullLower = materialName.trim().toLowerCase();
+    const cleanMat = materialName.split('(')[0].trim().toLowerCase();
+
+    const stockItem = Array.isArray(stock)
+      ? stock.find((s) => {
+          if (!s || !s.name) return false;
+          const sName = s.name.trim().toLowerCase();
+          const sClean = sName.split('(')[0].trim();
+          return (
+            sClean === cleanMat ||
+            sName === fullLower ||
+            sClean.includes(cleanMat) ||
+            cleanMat.includes(sClean)
+          );
+        })
+      : undefined;
+
+    const productionStock = Number((stockItem?.productionStock ?? 0).toFixed(2));
+    const mainStock = Number((stockItem?.mainStock ?? 0).toFixed(2));
+    if (productionStock >= totalRequired) return;
+
+    const shortageInShop = Number(Math.max(0, totalRequired - productionStock).toFixed(2));
+    const shortageEverywhere = Number(
+      Math.max(0, totalRequired - (productionStock + mainStock)).toFixed(2)
+    );
+
+    const orderRefs: DeficitMaterialOrderRef[] = Object.entries(entry.byOrder)
+      .map(([orderId, info]) => ({
+        orderId,
+        orderNumber: info.orderNumber,
+        customerName: info.customerName,
+        requiredQty: Number(info.qty.toFixed(2)),
+      }))
+      .sort((a, b) => b.requiredQty - a.requiredQty);
+
+    results.push({
+      materialName,
+      materialCategory: entry.category,
+      unit: entry.unit,
+      totalRequired,
+      productionStock,
+      mainStock,
+      storageStocks: stockItem?.storageStocks || {},
+      shortageInShop,
+      shortageEverywhere,
+      kind: shortageEverywhere > 0 ? 'absolute_deficit' : 'needs_transfer',
+      orders: orderRefs,
+    });
+  });
+
+  return results.sort((a, b) => {
+    if (b.orders.length !== a.orders.length) return b.orders.length - a.orders.length;
+    return b.totalRequired - a.totalRequired;
+  });
+}
+
+/**
+ * Форматує дату у компактний вигляд DD.MM.YYYY.
+ */
+export function formatDisplayDate(raw?: string): string {
+  const parsed = parseOrderDate(raw);
+  if (!parsed) return '—';
+  const dd = String(parsed.getDate()).padStart(2, '0');
+  const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+  const yyyy = parsed.getFullYear();
+  return `${dd}.${mm}.${yyyy}`;
+}
+
+/**
+ * Повертає тривалість між двома датами у зрозумілому вигляді ('< 1 год.', '5 год.', '2 дн.').
+ */
+export function formatDurationBetween(
+  startRaw?: string,
+  endRaw?: string
+): string | null {
+  const start = parseOrderDate(startRaw);
+  const end = parseOrderDate(endRaw);
+  if (!start || !end) return null;
+  const diffMs = end.getTime() - start.getTime();
+  if (diffMs < 0) return null;
+  const hours = diffMs / (1000 * 60 * 60);
+  if (hours < 1) return '< 1 год.';
+  if (hours < 24) return `${Math.round(hours)} год.`;
+  const days = Math.max(1, Math.round(hours / 24));
+  return `${days} дн.`;
 }

@@ -42,6 +42,9 @@ export function parseSpecificationComponents(
 
     return {
       id: item.id,
+      itemId: item.itemId || item.item_id,
+      groupId: item.groupId || item.group_id,
+      group: item.group || item.group_name,
       material,
       variant,
       unitQuantity,
