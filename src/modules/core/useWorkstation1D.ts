@@ -81,7 +81,7 @@ export function useWorkstation1D({
 
   const sortedOrders = useMemo(
     () => sortOrderQueue(orders, queueConfig),
-    [orders, queueConfig]
+    [orders, queueConfig, settings, catalogItems, catalogGroups]
   );
 
   const has1DStepsInRoutes = useMemo(() => {
@@ -380,13 +380,13 @@ export function useWorkstation1D({
       });
     });
 
-    // Сортуємо задачі (термінові першими) та призначаємо локальний ранг 1, 2, 3... суворо для ЦЬОГО столу
+    // Сортуємо задачі (термінові першими, далі порядок замовлень та Штора #1 → #2 → ...)
     tasksList.sort((a, b) => {
       if (a.isUrgent !== b.isUrgent) return a.isUrgent ? -1 : 1;
       const idxA = sortedOrders.findIndex((o) => o.id === a.orderId);
       const idxB = sortedOrders.findIndex((o) => o.id === b.orderId);
       if (idxA !== idxB) return idxA - idxB;
-      return 0;
+      return (a.curtainNumber ?? 0) - (b.curtainNumber ?? 0);
     });
 
     const tableOrderRankMap = new Map<string, number>();
@@ -414,11 +414,19 @@ export function useWorkstation1D({
 
   const linear1DKeys = useMemo(() => {
     const keys = Array.from(new Set(ready1DTasks.map((t) => t.fullMaterialKey)));
+    const getMinRank = (key: string) => {
+      const items = ready1DTasks.filter((t) => t.fullMaterialKey === key);
+      const uncut = items.filter((t) => !t.isCut);
+      const pool = uncut.length > 0 ? uncut : items;
+      return pool.reduce((min, t) => Math.min(min, t.queueRank ?? 999), 999);
+    };
     return keys.sort((a, b) => {
       const aUrgent = ready1DTasks.some((t) => t.fullMaterialKey === a && t.isUrgent && !t.isCut);
       const bUrgent = ready1DTasks.some((t) => t.fullMaterialKey === b && t.isUrgent && !t.isCut);
       if (aUrgent && !bUrgent) return -1;
       if (!aUrgent && bUrgent) return 1;
+      const rankDiff = getMinRank(a) - getMinRank(b);
+      if (rankDiff !== 0) return rankDiff;
       return a.localeCompare(b);
     });
   }, [ready1DTasks]);
@@ -578,6 +586,7 @@ export function useWorkstation1D({
   );
 
   return {
+    sortedOrders,
     ready1DTasks,
     waitingUpstream1DOrders,
     linear1DKeys,

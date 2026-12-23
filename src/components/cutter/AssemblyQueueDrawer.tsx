@@ -199,6 +199,8 @@ function groupOrderTasksByCurtain(ord: EnrichedDrawerOrder): GroupedCurtainUnit[
     });
   }
 
+  result.sort((a, b) => a.curtainNumber - b.curtainNumber);
+
   return result;
 }
 

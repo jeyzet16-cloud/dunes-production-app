@@ -406,7 +406,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
   const sortedOrders = useMemo(() => {
     const escalated = applyAutoUrgentEscalation(orders, stockList, queueConfig);
     return sortOrderQueue(escalated, queueConfig);
-  }, [orders, stockList, queueConfig]);
+  }, [orders, stockList, queueConfig, settings, catalogItems, catalogVersion]);
 
   const isWorkshopWarehouse = (wh?: string): boolean => {
     if (!wh) return false;
@@ -790,7 +790,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
     });
 
     return sortCutTasksByQueueRules(list, tableOrders, queueConfig, {
-      mode: activeTable?.queueExecutionMode || 'optimize',
+      mode: activeTable?.queueExecutionMode === 'optimize' ? 'optimize' : 'strict_queue',
       customOrderIds,
     });
   }, [rawDisplayedTasks, tableOrders, queueConfig, activeTable?.queueExecutionMode, customOrderIds]);
@@ -805,11 +805,19 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
   }, [displayedTasks]);
 
   const rollNames = useMemo(() => {
+    const getMinRank = (rollName: string) => {
+      const items = groupedByRoll[rollName] || [];
+      const uncut = items.filter((t) => !t.isCut);
+      const pool = uncut.length > 0 ? uncut : items;
+      return pool.reduce((min, t) => Math.min(min, t.queueRank ?? 999), 999);
+    };
     return Object.keys(groupedByRoll).sort((a, b) => {
-      const aUrgent = groupedByRoll[a].some((t) => t.isUrgent);
-      const bUrgent = groupedByRoll[b].some((t) => t.isUrgent);
+      const aUrgent = groupedByRoll[a].some((t) => t.isUrgent && !t.isCut);
+      const bUrgent = groupedByRoll[b].some((t) => t.isUrgent && !t.isCut);
       if (aUrgent && !bUrgent) return -1;
       if (!aUrgent && bUrgent) return 1;
+      const rankDiff = getMinRank(a) - getMinRank(b);
+      if (rankDiff !== 0) return rankDiff;
       return a.localeCompare(b);
     });
   }, [groupedByRoll]);
@@ -1733,7 +1741,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
                   savedBaseline={tableBaselines[activeRollStorageKey] || 0}
                   savedDefects={tableDefects[activeRollStorageKey] || []}
                   bufferedPieces={tableBufferedPieces[activeRollStorageKey] || []}
-                  strictQueueOrder={activeTable?.queueExecutionMode === 'strict_queue'}
+                  strictQueueOrder={activeTable?.queueExecutionMode !== 'optimize'}
                   leftTopSlot={
                     <div className="flex flex-wrap items-center gap-2">
                       {!isTableLockedForOperator && tables2D.length > 1 && (

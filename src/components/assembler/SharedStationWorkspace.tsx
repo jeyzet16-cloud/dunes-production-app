@@ -283,7 +283,7 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
 
   const sortedOrders = useMemo(
     () => sortOrderQueue(orders, queueConfig),
-    [orders, queueConfig]
+    [orders, queueConfig, settings, catalogItems, catalogVersion]
   );
 
   const buildCurtainsForOrder = useCallback(

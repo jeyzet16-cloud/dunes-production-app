@@ -230,6 +230,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
   );
 
   const {
+    sortedOrders,
     ready1DTasks,
     waitingUpstream1DOrders,
     linear1DKeys,
@@ -256,7 +257,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
   const tableOrders1D = useMemo<EnrichedDrawerOrder[]>(() => {
     const orderIdsWithTasks = Array.from(new Set(ready1DTasks.map((t) => t.orderId)));
     const matchingOrders = orderIdsWithTasks
-      .map((id) => orders.find((o) => o.id === id))
+      .map((id) => sortedOrders.find((o) => o.id === id))
       .filter((o): o is ProductionOrder => Boolean(o));
 
     return matchingOrders.map((ord, idx) => {
@@ -339,7 +340,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
         otherTableNames: [],
       };
     });
-  }, [orders, ready1DTasks, cutTaskStates]);
+  }, [sortedOrders, ready1DTasks, cutTaskStates]);
 
   const confirmed1DPackKeys = useMemo(() => {
     return Object.keys(cutTaskStates)
@@ -712,13 +713,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
                   settings={settings}
                   orderStatusById={orderStatusById}
                   defaultAlgorithm={
-                    activeTable?.queueExecutionMode === 'optimize'
-                      ? 'optimal'
-                      : activeTable?.queueExecutionMode === 'strict_queue'
-                      ? 'linear'
-                      : activeTable?.cutting1dAlgorithm === 'optimal'
-                      ? 'optimal'
-                      : 'linear'
+                    activeTable?.queueExecutionMode === 'optimize' ? 'optimal' : 'linear'
                   }
                   defaultBarLengthMm={activeTable?.defaultBarLengthMm || 6000}
                   sawBladeThicknessMm={

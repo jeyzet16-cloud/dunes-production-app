@@ -59,7 +59,7 @@ export const WarehouseAndTablesTab: React.FC<WarehouseAndTablesTabProps> = ({
           widthMarginMm: prev.defaultWidthMarginMm ?? 0,
           is1dProfileCutting: newTableIs1DProfile,
           cutting1dAlgorithm: 'linear',
-          queueExecutionMode: newTableIs2D ? 'optimize' : 'strict_queue',
+          queueExecutionMode: 'strict_queue',
           defaultBarLengthMm: 6000,
           sawBladeThicknessMm: prev.sawBladeThicknessMm ?? 3,
           minRemnantLengthMm: prev.minRemnantLengthMm ?? 1000,
@@ -498,7 +498,7 @@ export const WarehouseAndTablesTab: React.FC<WarehouseAndTablesTabProps> = ({
                           type="button"
                           onClick={() => updateTableQueueMode(table.id, 'optimize')}
                           className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                            (table.queueExecutionMode || 'optimize') === 'optimize'
+                            table.queueExecutionMode === 'optimize'
                               ? 'bg-sky-950 border-sky-400 text-sky-200'
                               : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                           }`}
@@ -509,7 +509,7 @@ export const WarehouseAndTablesTab: React.FC<WarehouseAndTablesTabProps> = ({
                           type="button"
                           onClick={() => updateTableQueueMode(table.id, 'strict_queue')}
                           className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                            table.queueExecutionMode === 'strict_queue'
+                            table.queueExecutionMode !== 'optimize'
                               ? 'bg-amber-950 border-amber-400 text-amber-200'
                               : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                           }`}
@@ -531,10 +531,7 @@ export const WarehouseAndTablesTab: React.FC<WarehouseAndTablesTabProps> = ({
                           type="button"
                           onClick={() => updateTableQueueMode(table.id, 'optimize', true)}
                           className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                            (table.queueExecutionMode ||
-                              (table.cutting1dAlgorithm === 'optimal'
-                                ? 'optimize'
-                                : 'strict_queue')) === 'optimize'
+                            table.queueExecutionMode === 'optimize'
                               ? 'bg-cyan-950 border-cyan-400 text-cyan-200'
                               : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                           }`}
@@ -545,10 +542,7 @@ export const WarehouseAndTablesTab: React.FC<WarehouseAndTablesTabProps> = ({
                           type="button"
                           onClick={() => updateTableQueueMode(table.id, 'strict_queue', true)}
                           className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                            (table.queueExecutionMode ||
-                              (table.cutting1dAlgorithm === 'optimal'
-                                ? 'optimize'
-                                : 'strict_queue')) === 'strict_queue'
+                            table.queueExecutionMode !== 'optimize'
                               ? 'bg-teal-950 border-teal-400 text-teal-200'
                               : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                           }`}
@@ -631,7 +625,7 @@ export const WarehouseAndTablesTab: React.FC<WarehouseAndTablesTabProps> = ({
                             type="button"
                             onClick={() => updateTableQueueMode(table.id, 'strict_queue', true)}
                             className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                              (table.queueExecutionMode || 'strict_queue') === 'strict_queue'
+                              table.queueExecutionMode !== 'optimize'
                                 ? 'bg-teal-950 border-teal-400 text-teal-200'
                                 : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                             }`}

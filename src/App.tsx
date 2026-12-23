@@ -229,7 +229,7 @@ export const App: React.FC = () => {
     const interval = setInterval(async () => {
       if (document.hidden) return;
 
-      if (Date.now() - lastSettingsSyncRef.current >= 30000) {
+      if (Date.now() - lastSettingsSyncRef.current >= 10000) {
         lastSettingsSyncRef.current = Date.now();
         syncTechnologySettingsFromBas().catch(() => {});
         syncQueueConfigFromBas().catch(() => {});
@@ -254,6 +254,7 @@ export const App: React.FC = () => {
     localStorage.setItem('dunes_active_cutting_table_id', table.id);
     setCurrentRole(targetRole);
     setActiveTab('orders');
+    syncQueueConfigFromBas().catch(() => {});
   };
 
   const handleLoginSuccess = (newSession: AuthSession) => {
@@ -296,6 +297,7 @@ export const App: React.FC = () => {
       return;
     }
     setActiveTab(tab);
+    syncQueueConfigFromBas().catch(() => {});
   };
 
   const handleDepartmentChange = (deptId: string) => {
@@ -310,6 +312,7 @@ export const App: React.FC = () => {
     }
     setCurrentRole(role);
     setActiveTab('orders');
+    syncQueueConfigFromBas().catch(() => {});
   };
 
   const handleStatusChange = async (orderId: string, newStatus: ProductionOrder['status']) => {

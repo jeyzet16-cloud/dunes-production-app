@@ -292,30 +292,17 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
     [moduleType, activeTasksForLayout]
   );
 
-  const uncutRollTasks = useMemo(() => {
-    if (moduleType !== 'roll_1d') return [];
-    const list = activeTasksForLayout.filter((t) => !t.isCut);
-    if (algorithm === 'optimal') {
-      return [...list].sort((a, b) => {
-        if (a.isUrgent !== b.isUrgent) return a.isUrgent ? -1 : 1;
-        return b.lengthMm - a.lengthMm;
-      });
-    }
-    return list;
-  }, [moduleType, activeTasksForLayout, algorithm]);
+  const uncutRollTasks = useMemo(
+    () => (moduleType === 'roll_1d' ? activeTasksForLayout.filter((t) => !t.isCut) : []),
+    [moduleType, activeTasksForLayout]
+  );
 
-  // Розрахунок розкладки 1D-Профілю з кишенями до та після браку
+  // Розрахунок розкладки 1D-Профілю з кишенями до та після браку (суворо в порядку черги диспетчера)
   const profileBarsResult = useMemo<Computed1DBar[]>(() => {
     if (moduleType !== 'profile_1d') return [];
     const stockLen = Math.max(effectiveStockLengthMm, 1000);
 
-    const orderedInput =
-      algorithm === 'optimal'
-        ? [...activeTasksForLayout].sort((a, b) => {
-            if (a.isUrgent !== b.isUrgent) return a.isUrgent ? -1 : 1;
-            return b.lengthMm - a.lengthMm;
-          })
-        : [...activeTasksForLayout];
+    const orderedInput = [...activeTasksForLayout];
 
     const buildBarPockets = (barIdx: number) => {
       const defs = barDefects.filter((d) => d.barIndex === barIdx);

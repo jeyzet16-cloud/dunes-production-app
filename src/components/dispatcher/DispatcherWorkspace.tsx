@@ -1194,7 +1194,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
 
   const sortedOrders = useMemo(() => {
     return sortOrderQueue(escalatedOrders, queueConfig);
-  }, [escalatedOrders, queueConfig]);
+  }, [escalatedOrders, queueConfig, settings, catalogItems, catalogGroups]);
 
   const [isFullQueueDrawerOpen, setIsFullQueueDrawerOpen] = useState(false);
 

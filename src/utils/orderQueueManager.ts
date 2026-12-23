@@ -406,8 +406,7 @@ export const extractOrderSortAttributes = (order: ProductionOrder) => {
 };
 
 /**
- * Внутрішнє сортування виробів усередині замовлення:
- * використовує профіль типу штор із BAS (ProductTypeQueueProfile.itemRules) або глобальні fabricRules.
+ * Внутрішнє сортування виробів усередині замовлення за регламентом диспетчера (config.fabricRules).
  */
 export const sortOrderProducts = (
   products: ProductionOrder['products'],
@@ -429,35 +428,29 @@ export const sortOrderProducts = (
   };
 
   const parsedByProduct = new Map<ProductItem, ParsedProductCharacteristics>();
-  const profileByProduct = new Map<ProductItem, ProductTypeQueueProfile | null>();
   products.forEach((p) => {
     parsedByProduct.set(
       p,
       parseProductCharacteristics(p, settings, catalogItems, catalogGroups, orderContext?.isRepair)
     );
-    profileByProduct.set(
-      p,
-      resolveQueueProfileForProduct(p, config, catalogItems, catalogGroups)
-    );
   });
 
-  const fallbackRules =
+  const activeRules =
     config.fabricRules && config.fabricRules.length > 0
       ? config.fabricRules
       : DEFAULT_QUEUE_CONFIG.fabricRules;
 
   return [...products].sort((p1, p2) => {
-    const prof1 = profileByProduct.get(p1);
-    const prof2 = profileByProduct.get(p2);
-    const activeRules =
-      prof1 && prof2 && prof1.id === prof2.id && prof1.itemRules.length > 0
-        ? prof1.itemRules
-        : fallbackRules;
-
     const attr1 = parsedByProduct.get(p1)!;
     const attr2 = parsedByProduct.get(p2)!;
 
     for (const rule of activeRules) {
+      if (rule.field === 'isUrgent') {
+        const valA = Boolean(getItemAttributeValue(attr1, rule.field, ctx, rule.customParamName));
+        const valB = Boolean(getItemAttributeValue(attr2, rule.field, ctx, rule.customParamName));
+        if (valA !== valB) return valA ? -1 : 1;
+        continue;
+      }
       const valA = getItemAttributeValue(attr1, rule.field, ctx, rule.customParamName);
       const valB = getItemAttributeValue(attr2, rule.field, ctx, rule.customParamName);
       if (rule.field === 'customerRefNumber') {
@@ -531,20 +524,15 @@ export const sortOrderQueue = (
   orders: ProductionOrder[],
   config: MultiLevelQueueConfig = inMemoryQueueConfig
 ): ProductionOrder[] => {
-  const globalRules =
+  const rules =
     config.orderRules && config.orderRules.length > 0
       ? config.orderRules
       : DEFAULT_QUEUE_CONFIG.orderRules;
 
-  const catalogItems = getCachedCatalogItems();
-  const catalogGroups = getCachedCatalogGroups();
-
   const attrsMap = new Map<string, ReturnType<typeof extractOrderSortAttributes>>();
-  const profileMap = new Map<string, ProductTypeQueueProfile | null>();
 
   orders.forEach((o) => {
     attrsMap.set(o.id, extractOrderSortAttributes(o));
-    profileMap.set(o.id, resolveQueueProfileForOrder(o, config, catalogItems, catalogGroups));
   });
 
   const sorted = [...orders].sort((a, b) => {
@@ -565,15 +553,11 @@ export const sortOrderQueue = (
       }
     }
 
-    // 3. Якщо обидва замовлення належать до одного профілю типу штор із власним порядком замовлень — застосовуємо його
-    const profA = profileMap.get(a.id);
-    const profB = profileMap.get(b.id);
-    const rules =
-      profA && profB && profA.id === profB.id && profA.orderRules.length > 0
-        ? profA.orderRules
-        : globalRules;
-
     for (const rule of rules) {
+      if (rule.field === 'isUrgent') {
+        if (attrsA.isUrgent !== attrsB.isUrgent) return attrsA.isUrgent ? -1 : 1;
+        continue;
+      }
       const valA = attrsA[rule.field];
       const valB = attrsB[rule.field];
       if (valA === valB) continue;
@@ -590,7 +574,7 @@ export const sortOrderQueue = (
     return 0;
   });
 
-  // Впорядковуємо вироби всередині кожного замовлення згідно з профілем типу штор / регламентом
+  // Впорядковуємо вироби всередині кожного замовлення згідно з регламентом диспетчера
   return sorted.map((o) => ({
     ...o,
     products: sortOrderProducts(o.products || [], config, o),
@@ -599,7 +583,8 @@ export const sortOrderQueue = (
 
 /**
  * Універсальне сортування деталей для будь-якого столу (2D / 1D):
- * враховує режим столу (strict_queue vs optimize), терміновість, хвилю запуску та профіль типу штор / fabricRules.
+ * суворо дотримується черги замовлень диспетчера (Місце #1 → Місце #2...)
+ * та порядку штор/деталей усередині замовлення (Штора #1 → Штора #2... / config.fabricRules).
  */
 export const sortCutTasksByQueueRules = <
   T extends FabricCutTaskItem & { batchWave?: number; variant?: string }
@@ -617,10 +602,7 @@ export const sortCutTasksByQueueRules = <
   const orderMap = new Map<string, ProductionOrder>();
   orders.forEach((o) => orderMap.set(o.id, o));
 
-  const taskMeta = new Map<
-    string,
-    { parsed: ParsedProductCharacteristics; profile: ProductTypeQueueProfile | null }
-  >();
+  const taskMeta = new Map<string, ParsedProductCharacteristics>();
 
   tasks.forEach((t) => {
     const ord = orderMap.get(t.orderId);
@@ -647,23 +629,20 @@ export const sortCutTasksByQueueRules = <
       ord?.isRepair
     );
     taskMeta.set(t.id, {
-      parsed: {
-        ...parsed,
-        fabricOrMaterial: t.fabricName || parsed.fabricOrMaterial,
-        orderWidthMm: t.orderWidthMm || parsed.orderWidthMm,
-        orderHeightMm: t.orderHeightMm || parsed.orderHeightMm,
-        cutWidthMm: t.cutWidthMm || parsed.cutWidthMm,
-        cutHeightMm: t.cutHeightMm || parsed.cutHeightMm,
-        areaM2:
-          t.cutWidthMm > 0 && t.cutHeightMm > 0
-            ? Number(((t.cutWidthMm * t.cutHeightMm) / 1_000_000).toFixed(3))
-            : parsed.areaM2,
-      },
-      profile: resolveQueueProfileForProduct(syntheticProd, config, catalogItems, catalogGroups),
+      ...parsed,
+      fabricOrMaterial: t.fabricName || parsed.fabricOrMaterial,
+      orderWidthMm: t.orderWidthMm || parsed.orderWidthMm,
+      orderHeightMm: t.orderHeightMm || parsed.orderHeightMm,
+      cutWidthMm: t.cutWidthMm || parsed.cutWidthMm,
+      cutHeightMm: t.cutHeightMm || parsed.cutHeightMm,
+      areaM2:
+        t.cutWidthMm > 0 && t.cutHeightMm > 0
+          ? Number(((t.cutWidthMm * t.cutHeightMm) / 1_000_000).toFixed(3))
+          : parsed.areaM2,
     });
   });
 
-  const fallbackRules =
+  const rules =
     config.fabricRules && config.fabricRules.length > 0
       ? config.fabricRules
       : DEFAULT_QUEUE_CONFIG.fabricRules;
@@ -685,22 +664,24 @@ export const sortCutTasksByQueueRules = <
       return waveA - waveB;
     }
 
-    if (options.mode === 'strict_queue') {
-      const rankA = a.queueRank ?? 999;
-      const rankB = b.queueRank ?? 999;
-      if (rankA !== rankB) return rankA - rankB;
-      return (a.curtainNumber ?? 0) - (b.curtainNumber ?? 0);
+    // Порядок замовлень диспетчера (Місце #1 → Місце #2) завжди має пріоритет
+    const rankA = a.queueRank ?? 999;
+    const rankB = b.queueRank ?? 999;
+    if (rankA !== rankB) {
+      return rankA - rankB;
     }
 
-    const metaA = taskMeta.get(a.id)!;
-    const metaB = taskMeta.get(b.id)!;
-    const rules =
-      metaA.profile &&
-      metaB.profile &&
-      metaA.profile.id === metaB.profile.id &&
-      metaA.profile.itemRules.length > 0
-        ? metaA.profile.itemRules
-        : fallbackRules;
+    // Усередині одного замовлення штори вже впорядковані за регламентом (Штора #1 → #2 → ...)
+    if (
+      typeof a.curtainNumber === 'number' &&
+      typeof b.curtainNumber === 'number' &&
+      a.curtainNumber !== b.curtainNumber
+    ) {
+      return a.curtainNumber - b.curtainNumber;
+    }
+
+    const parsedA = taskMeta.get(a.id)!;
+    const parsedB = taskMeta.get(b.id)!;
 
     const ctxA = {
       isUrgent: Boolean(a.isUrgent),
@@ -718,8 +699,12 @@ export const sortCutTasksByQueueRules = <
     };
 
     for (const rule of rules) {
-      const valA = getItemAttributeValue(metaA.parsed, rule.field, ctxA, rule.customParamName);
-      const valB = getItemAttributeValue(metaB.parsed, rule.field, ctxB, rule.customParamName);
+      if (rule.field === 'isUrgent') {
+        if (ctxA.isUrgent !== ctxB.isUrgent) return ctxA.isUrgent ? -1 : 1;
+        continue;
+      }
+      const valA = getItemAttributeValue(parsedA, rule.field, ctxA, rule.customParamName);
+      const valB = getItemAttributeValue(parsedB, rule.field, ctxB, rule.customParamName);
       if (rule.field === 'customerRefNumber') {
         const cmp = compareCustomerRefNumbers(String(valA || ''), String(valB || ''), rule.direction);
         if (cmp !== 0) return cmp;
@@ -729,10 +714,7 @@ export const sortCutTasksByQueueRules = <
       if (cmp !== 0) return cmp;
     }
 
-    if ((a.queueRank ?? 999) !== (b.queueRank ?? 999)) {
-      return (a.queueRank ?? 999) - (b.queueRank ?? 999);
-    }
-    return b.cutHeightMm - a.cutHeightMm;
+    return 0;
   });
 };
 
