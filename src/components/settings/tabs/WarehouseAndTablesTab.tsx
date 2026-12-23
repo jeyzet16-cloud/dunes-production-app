@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Table1DRollFormulaConfigPanel } from './Table1DRollFormulaConfigPanel';
 import { Table2DPlisseConfigPanel } from './Table2DPlisseConfigPanel';
 import type {
@@ -6,6 +6,8 @@ import type {
   AssemblyTableMode,
   CatalogGroup,
   CatalogItem,
+  DeficitControlConfig,
+  DeficitControlMode,
 } from '../../../types/domain';
 import { TablePackagingConfigPanel } from './TablePackagingConfigPanel';
 
@@ -34,6 +36,105 @@ export const WarehouseAndTablesTab: React.FC<WarehouseAndTablesTabProps> = ({
   const [newTableAssemblyMode, setNewTableAssemblyMode] =
     useState<AssemblyTableMode>('sequential');
   const [newTableHasPackaging, setNewTableHasPackaging] = useState(false);
+
+  const [deficitFolderSearch, setDeficitFolderSearch] = useState('');
+  const [deficitItemSearch, setDeficitItemSearch] = useState('');
+  const [deficitItemFolderFilter, setDeficitItemFolderFilter] = useState('');
+
+  const deficitControl: DeficitControlConfig = settings.deficitControl || {
+    mode: 'all',
+    folderIds: [],
+    itemIds: [],
+  };
+
+  const folderPathMap = useMemo(() => {
+    const byId = new Map<string, CatalogGroup>();
+    catalogGroups.forEach((g) => byId.set(g.id, g));
+    const map = new Map<string, string>();
+    const resolvePath = (id: string, depth = 0): string => {
+      if (map.has(id)) return map.get(id)!;
+      const g = byId.get(id);
+      if (!g) return '';
+      if (g.path) {
+        map.set(id, g.path);
+        return g.path;
+      }
+      if (g.parent_id && byId.has(g.parent_id) && depth < 10) {
+        const parentPath = resolvePath(g.parent_id, depth + 1);
+        const full = parentPath ? `${parentPath} / ${g.name}` : g.name;
+        map.set(id, full);
+        return full;
+      }
+      map.set(id, g.name);
+      return g.name;
+    };
+    catalogGroups.forEach((g) => resolvePath(g.id));
+    return map;
+  }, [catalogGroups]);
+
+  const sortedDeficitFolders = useMemo(() => {
+    const q = deficitFolderSearch.trim().toLowerCase();
+    return [...catalogGroups]
+      .map((g) => ({ ...g, fullPath: folderPathMap.get(g.id) || g.name }))
+      .filter((g) => !q || g.fullPath.toLowerCase().includes(q) || g.name.toLowerCase().includes(q))
+      .sort((a, b) => a.fullPath.localeCompare(b.fullPath, 'uk'));
+  }, [catalogGroups, folderPathMap, deficitFolderSearch]);
+
+  const filteredDeficitItems = useMemo(() => {
+    const q = deficitItemSearch.trim().toLowerCase();
+    return catalogItems
+      .filter((item) => {
+        if (deficitItemFolderFilter && item.group_id !== deficitItemFolderFilter) return false;
+        if (!q) return true;
+        return (
+          (item.name || '').toLowerCase().includes(q) ||
+          (item.code || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'uk'));
+  }, [catalogItems, deficitItemSearch, deficitItemFolderFilter]);
+
+  const updateDeficitControl = (updater: (cur: DeficitControlConfig) => DeficitControlConfig) => {
+    onUpdateSettings((prev) => {
+      const cur: DeficitControlConfig = prev.deficitControl || {
+        mode: 'all',
+        folderIds: [],
+        itemIds: [],
+      };
+      return {
+        ...prev,
+        deficitControl: updater(cur),
+      };
+    });
+  };
+
+  const setDeficitMode = (mode: DeficitControlMode) => {
+    updateDeficitControl((cur) => ({ ...cur, mode }));
+  };
+
+  const toggleDeficitFolder = (folderId: string) => {
+    updateDeficitControl((cur) => {
+      const exists = cur.folderIds.includes(folderId);
+      return {
+        ...cur,
+        folderIds: exists
+          ? cur.folderIds.filter((id) => id !== folderId)
+          : [...cur.folderIds, folderId],
+      };
+    });
+  };
+
+  const toggleDeficitItem = (itemId: string) => {
+    updateDeficitControl((cur) => {
+      const exists = cur.itemIds.includes(itemId);
+      return {
+        ...cur,
+        itemIds: exists
+          ? cur.itemIds.filter((id) => id !== itemId)
+          : [...cur.itemIds, itemId],
+      };
+    });
+  };
 
   const handleAddTable = () => {
     if (!newTableName.trim()) return;
@@ -225,6 +326,260 @@ export const WarehouseAndTablesTab: React.FC<WarehouseAndTablesTabProps> = ({
             </select>
           </div>
         </div>
+      </div>
+
+      {/* 1.5. Контроль дефіциту матеріалів по папках та номенклатурі BAS */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
+              <span>🛡️</span> Контроль дефіциту матеріалів (папки та номенклатура BAS)
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Визначає, які папки або конкретні позиції з довідника BAS враховуються при перевірці дефіциту, запуску пачок і перенесенні в «Дефіцит / Пауза». Неконтрольовані позиції відображаються як довідкові (ІНФО) і не блокують запуск.
+            </p>
+          </div>
+          {deficitControl.mode !== 'all' &&
+            (deficitControl.folderIds.length > 0 || deficitControl.itemIds.length > 0) && (
+              <button
+                type="button"
+                onClick={() =>
+                  updateDeficitControl((cur) => ({ ...cur, folderIds: [], itemIds: [] }))
+                }
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-950 border border-slate-700 text-slate-300 hover:text-rose-200 text-xs font-bold cursor-pointer"
+              >
+                ✕ Очистити вибір ({deficitControl.folderIds.length + deficitControl.itemIds.length})
+              </button>
+            )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          {(
+            [
+              {
+                id: 'all',
+                icon: '🌐',
+                title: 'Усі матеріали',
+                desc: 'Перевіряється вся номенклатура специфікації (тканини, профілі, фурнітура)',
+              },
+              {
+                id: 'selected_only',
+                icon: '✅',
+                title: 'Тільки обрані папки / позиції',
+                desc: 'Дефіцит рахується лише по обраних папках (із підпапками) та окремій номенклатурі',
+              },
+              {
+                id: 'exclude_selected',
+                icon: '🚫',
+                title: 'Усі, крім ігнорованих',
+                desc: 'Перевіряються всі матеріали, окрім обраних папок/позицій (напр., дрібна фурнітура)',
+              },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setDeficitMode(opt.id)}
+              className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                deficitControl.mode === opt.id
+                  ? opt.id === 'exclude_selected'
+                    ? 'bg-amber-950/60 border-amber-400 text-amber-100 shadow'
+                    : 'bg-sky-950/70 border-sky-400 text-sky-100 shadow'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+              }`}
+            >
+              <div className="font-bold text-xs flex items-center gap-1.5">
+                <span>{opt.icon}</span>
+                <span>{opt.title}</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1 leading-snug">{opt.desc}</p>
+            </button>
+          ))}
+        </div>
+
+        {deficitControl.mode !== 'all' && (
+          <div className="space-y-3 pt-1">
+            {/* Вибрані теги папок і номенклатури */}
+            {(deficitControl.folderIds.length > 0 || deficitControl.itemIds.length > 0) && (
+              <div className="flex flex-wrap gap-1.5 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                {deficitControl.folderIds.map((fId) => (
+                  <span
+                    key={`sel-f-${fId}`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                      deficitControl.mode === 'exclude_selected'
+                        ? 'bg-amber-950/70 border-amber-600/70 text-amber-200'
+                        : 'bg-sky-950/70 border-sky-600/70 text-sky-200'
+                    }`}
+                  >
+                    <span>📁 {folderPathMap.get(fId) || fId}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleDeficitFolder(fId)}
+                      className="hover:text-white cursor-pointer"
+                      title="Прибрати папку"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                ))}
+                {deficitControl.itemIds.map((itemId) => {
+                  const found = catalogItems.find((c) => c.id === itemId);
+                  return (
+                    <span
+                      key={`sel-i-${itemId}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                        deficitControl.mode === 'exclude_selected'
+                          ? 'bg-rose-950/70 border-rose-600/70 text-rose-200'
+                          : 'bg-emerald-950/70 border-emerald-600/70 text-emerald-200'
+                      }`}
+                    >
+                      <span>📦 {found?.name || itemId}</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleDeficitItem(itemId)}
+                        className="hover:text-white cursor-pointer"
+                        title="Прибрати позицію"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* 1. Папки номенклатури BAS */}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-sky-300">
+                    📁 Папки номенклатури BAS ({deficitControl.folderIds.length} обрано)
+                  </span>
+                  <span className="text-[10px] text-slate-500">Включає всі підпапки</span>
+                </div>
+                <input
+                  type="text"
+                  value={deficitFolderSearch}
+                  onChange={(e) => setDeficitFolderSearch(e.target.value)}
+                  placeholder="🔍 Пошук папки BAS..."
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                />
+                <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+                  {sortedDeficitFolders.length === 0 ? (
+                    <div className="text-xs text-slate-500 py-4 text-center">
+                      Папки BAS не знайдені (натисніть «Оновити каталог»)
+                    </div>
+                  ) : (
+                    sortedDeficitFolders.map((folder) => {
+                      const checked = deficitControl.folderIds.includes(folder.id);
+                      return (
+                        <label
+                          key={folder.id}
+                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                            checked
+                              ? deficitControl.mode === 'exclude_selected'
+                                ? 'bg-amber-950/50 border-amber-500/70 text-amber-100'
+                                : 'bg-sky-950/50 border-sky-500/70 text-sky-100'
+                              : 'bg-slate-900/60 border-slate-800/80 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleDeficitFolder(folder.id)}
+                            className="w-4 h-4 rounded bg-slate-950 border-slate-700 accent-sky-500 shrink-0 cursor-pointer"
+                          />
+                          <span className="truncate" title={folder.fullPath}>
+                            {folder.fullPath}
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* 2. Конкретна номенклатура BAS */}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-300">
+                    📦 Окрема номенклатура BAS ({deficitControl.itemIds.length} обрано)
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    Знайдено: {filteredDeficitItems.length}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={deficitItemSearch}
+                    onChange={(e) => setDeficitItemSearch(e.target.value)}
+                    placeholder="🔍 Назва або код номенклатури..."
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                  <select
+                    value={deficitItemFolderFilter}
+                    onChange={(e) => setDeficitItemFolderFilter(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none cursor-pointer"
+                  >
+                    <option value="">Усі папки BAS</option>
+                    {sortedDeficitFolders.map((f) => (
+                      <option key={`filt-${f.id}`} value={f.id}>
+                        {f.fullPath}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+                  {filteredDeficitItems.length === 0 ? (
+                    <div className="text-xs text-slate-500 py-4 text-center">
+                      Позицій не знайдено
+                    </div>
+                  ) : (
+                    <>
+                      {filteredDeficitItems.slice(0, 80).map((item) => {
+                        const checked = deficitControl.itemIds.includes(item.id);
+                        const folderLabel = folderPathMap.get(item.group_id);
+                        return (
+                          <label
+                            key={item.id}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                              checked
+                                ? deficitControl.mode === 'exclude_selected'
+                                  ? 'bg-rose-950/50 border-rose-500/70 text-rose-100'
+                                  : 'bg-emerald-950/50 border-emerald-500/70 text-emerald-100'
+                                : 'bg-slate-900/60 border-slate-800/80 text-slate-300 hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleDeficitItem(item.id)}
+                                className="w-4 h-4 rounded bg-slate-950 border-slate-700 accent-emerald-500 shrink-0 cursor-pointer"
+                              />
+                              <span className="truncate font-medium">{item.name}</span>
+                            </div>
+                            {folderLabel && (
+                              <span className="text-[10px] text-slate-500 truncate max-w-[140px] shrink-0">
+                                {folderLabel}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                      {filteredDeficitItems.length > 80 && (
+                        <div className="text-[10px] text-slate-500 text-center py-1">
+                          Показано перші 80 із {filteredDeficitItems.length} — скористайтесь пошуком або фільтром папки
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 2. Картки Робочих Столів */}

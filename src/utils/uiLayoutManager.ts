@@ -1,6 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { BAS_BASE_URL, BAS_AUTH_HEADER } from '../config';
 import { getCurrentSession } from './authManager';
+import {
+  DEFAULT_DISPATCHER_TAB_PERIODS,
+  type DispatcherPeriodFilter,
+  type DispatcherPeriodPreset,
+  type DispatcherTabKey,
+} from './deficitControl';
 
 export type WorkstationSectionId =
   | 'header_bar'
@@ -96,6 +102,8 @@ export interface WorkstationUILayoutConfig {
   queueFlowDirection: QueueFlowDirection;
   canvasHeightVh: number;
   stripRulerHeightPx: number;
+
+  dispatcherTabPeriods?: Record<DispatcherTabKey, DispatcherPeriodFilter>;
 
   widgets: Record<string, WidgetBoxConfig>;
   elementStyles: Record<string, ElementCustomStyle>;
@@ -230,6 +238,12 @@ export const DEFAULT_UI_LAYOUT_CONFIG: WorkstationUILayoutConfig = {
   queueFlowDirection: 'left_to_right',
   canvasHeightVh: 64,
   stripRulerHeightPx: 84,
+  dispatcherTabPeriods: {
+    pending: { ...DEFAULT_DISPATCHER_TAB_PERIODS.pending },
+    in_production: { ...DEFAULT_DISPATCHER_TAB_PERIODS.in_production },
+    deficit: { ...DEFAULT_DISPATCHER_TAB_PERIODS.deficit },
+    ready: { ...DEFAULT_DISPATCHER_TAB_PERIODS.ready },
+  },
   widgets: { ...DEFAULT_WIDGETS_MAP },
   elementStyles: {},
   sectionOrder: [
@@ -466,6 +480,39 @@ export function sanitizeUILayoutConfig(
       ? Math.round(rawCloseSec)
       : 4;
 
+  const validPeriodPresets: DispatcherPeriodPreset[] = [
+    'today',
+    '3d',
+    '7d',
+    '14d',
+    '30d',
+    'all',
+    'custom',
+  ];
+  const rawPeriods =
+    raw.dispatcherTabPeriods && typeof raw.dispatcherTabPeriods === 'object'
+      ? raw.dispatcherTabPeriods
+      : {};
+  const sanitizeTabPeriod = (tab: DispatcherTabKey): DispatcherPeriodFilter => {
+    const entry = (rawPeriods as any)[tab];
+    const fallback = DEFAULT_DISPATCHER_TAB_PERIODS[tab];
+    if (!entry || typeof entry !== 'object') return { ...fallback };
+    const preset: DispatcherPeriodPreset = validPeriodPresets.includes(entry.preset)
+      ? entry.preset
+      : fallback.preset;
+    return {
+      preset,
+      ...(typeof entry.from === 'string' && entry.from.trim() ? { from: entry.from.trim() } : {}),
+      ...(typeof entry.to === 'string' && entry.to.trim() ? { to: entry.to.trim() } : {}),
+    };
+  };
+  const dispatcherTabPeriods: Record<DispatcherTabKey, DispatcherPeriodFilter> = {
+    pending: sanitizeTabPeriod('pending'),
+    in_production: sanitizeTabPeriod('in_production'),
+    deficit: sanitizeTabPeriod('deficit'),
+    ready: sanitizeTabPeriod('ready'),
+  };
+
   return {
     gridColumns: 24,
     gridStepPx: Math.round(clamp(raw.gridStepPx, 1, 50, 5)),
@@ -499,6 +546,7 @@ export function sanitizeUILayoutConfig(
     queueFlowDirection,
     canvasHeightVh: Math.round(clamp(raw.canvasHeightVh, 35, 88, 64)),
     stripRulerHeightPx: Math.round(clamp(raw.stripRulerHeightPx, 52, 180, 84)),
+    dispatcherTabPeriods,
     widgets: mergedWidgets,
     elementStyles:
       raw.elementStyles && typeof raw.elementStyles === 'object' ? raw.elementStyles : {},

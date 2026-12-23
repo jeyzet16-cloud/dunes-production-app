@@ -2,7 +2,7 @@ export type UserRole = 'dispatcher' | 'cutter' | 'cutter_1d' | 'assembler';
 
 export type WorkstationType = 'fabric_2d' | 'profile_1d' | 'assembly' | 'qc_packing' | 'combined';
 
-export type LaunchScope = 'all' | 'fabric_only' | 'profile_only';
+export type LaunchScope = 'all' | 'fabric_only' | 'profile_only' | 'defer_deficit';
 export type DeviationApprovalType = 'auto' | 'requires_dispatcher';
 
 export interface WorkstationConfig {
@@ -370,6 +370,14 @@ export interface GroupedMaterialStock {
   rolls: RollStockItem[];
 }
 
+export type DeficitControlMode = 'all' | 'selected_only' | 'exclude_selected';
+
+export interface DeficitControlConfig {
+  mode: DeficitControlMode;
+  folderIds: string[];
+  itemIds: string[];
+}
+
 export interface TechnologySettings {
   productionWarehouse: string;
   finishedGoodsWarehouse?: string;
@@ -388,6 +396,7 @@ export interface TechnologySettings {
   sawBladeThicknessMm: number;
   maxDefectExtensionMm?: number;
   routes?: ProductionRoute[];
+  deficitControl?: DeficitControlConfig;
 }
 
 export interface CatalogGroup {

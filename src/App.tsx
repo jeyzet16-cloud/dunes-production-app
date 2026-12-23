@@ -450,26 +450,34 @@ export const App: React.FC = () => {
         let nextFabricStatus = o.fabricStatus || 'pending';
         let nextProfileStatus = o.profileStatus || 'pending';
 
-        const orderHasStockInShop =
-          o.materialCoverage && o.materialCoverage.totalItems > 0
-            ? o.materialCoverage.inWorkshopItems > 0
-            : !shortages?.fabricDeficit;
-
-        if (scope === 'all' || scope === 'fabric_only') {
-          nextFabricStatus = orderHasStockInShop ? 'in_progress' : 'waiting_stock';
-        } else if (scope === 'profile_only' && nextFabricStatus === 'pending') {
+        if (scope === 'defer_deficit') {
           nextFabricStatus = 'waiting_stock';
-        }
-
-        if (scope === 'all' || scope === 'profile_only') {
-          nextProfileStatus = !shortages?.profileDeficit ? 'in_progress' : 'waiting_stock';
-        } else if (scope === 'fabric_only' && nextProfileStatus === 'pending') {
           nextProfileStatus = 'waiting_stock';
+        } else {
+          const hasFabricInShop =
+            shortages !== undefined
+              ? !shortages.fabricDeficit
+              : o.materialCoverage && o.materialCoverage.totalItems > 0
+              ? o.materialCoverage.inWorkshopItems > 0
+              : true;
+
+          if (scope === 'all' || scope === 'fabric_only') {
+            nextFabricStatus = hasFabricInShop ? 'in_progress' : 'waiting_stock';
+          } else if (scope === 'profile_only' && nextFabricStatus === 'pending') {
+            nextFabricStatus = 'waiting_stock';
+          }
+
+          if (scope === 'all' || scope === 'profile_only') {
+            nextProfileStatus = !shortages?.profileDeficit ? 'in_progress' : 'waiting_stock';
+          } else if (scope === 'fabric_only' && nextProfileStatus === 'pending') {
+            nextProfileStatus = 'waiting_stock';
+          }
         }
 
         const isAnyInProgress =
-          nextFabricStatus === 'in_progress' || nextProfileStatus === 'in_progress';
-        const isBothWaiting = !isAnyInProgress;
+          scope !== 'defer_deficit' &&
+          (nextFabricStatus === 'in_progress' || nextProfileStatus === 'in_progress');
+        const isBothWaiting = scope === 'defer_deficit' || !isAnyInProgress;
 
         const routeStepStatus = resolveOrderRouteStepStatus(o, 'cutting');
         const nextStatus: ProductionOrder['status'] = isBothWaiting

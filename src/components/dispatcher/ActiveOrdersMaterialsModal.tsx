@@ -2,11 +2,22 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type { ProductionOrder, StockItem, StockCheckResult } from '../../types/domain';
 import { api, type StockTransferTask } from '../../api/client';
 import { parseSpecificationComponents } from '../../utils/specificationParser';
-import { parseFabricFromVariant } from '../../utils/fabricParser';
+import {
+  parseFabricFromVariant,
+  getTechnologySettings,
+  getCachedCatalogItems,
+  getCachedCatalogGroups,
+  BAS_SETTINGS_UPDATED_EVENT,
+  BAS_CATALOG_UPDATED_EVENT,
+} from '../../utils/fabricParser';
 import { extractProduct2DFabrics } from '../../utils/multiFabricExtractor';
 import { calculate2DCutting, type FabricCutPiece } from '../../modules/cutting/cutting2d';
-import { getTechnologySettings } from '../../utils/fabricParser';
 import { classifyMaterialByRouteFolders } from '../../utils/routeEngine';
+import { isMaterialDeficitControlled } from '../../utils/deficitControl';
+
+interface ActiveStockCheckRow extends StockCheckResult {
+  isControlled: boolean;
+}
 
 interface ActiveOrdersMaterialsModalProps {
   isOpen: boolean;
@@ -27,6 +38,23 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [statusNotification, setStatusNotification] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const [settingsVersion, setSettingsVersion] = useState(0);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  useEffect(() => {
+    const onSettings = () => setSettingsVersion((v) => v + 1);
+    const onCatalog = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+    window.addEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    return () => {
+      window.removeEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+      window.removeEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    };
+  }, []);
+
+  const settings = useMemo(() => getTechnologySettings(), [settingsVersion]);
+  const catalogItems = useMemo(() => getCachedCatalogItems(), [catalogVersion]);
+  const catalogGroups = useMemo(() => getCachedCatalogGroups(), [catalogVersion]);
+
   // Стан для переміщення
   const [selectedForTransfer, setSelectedForTransfer] = useState<Record<string, boolean>>({});
   const [transferQuantities, setTransferQuantities] = useState<Record<string, number>>({});
@@ -46,7 +74,7 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
   );
 
   const prodWhName =
-    getTechnologySettings().productionWarehouse ||
+    settings.productionWarehouse ||
     warehouses.find((w) => w.toLowerCase().includes('цех') || w.toLowerCase().includes('виробн')) ||
     'Виробництво';
 
@@ -85,13 +113,23 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
     return () => clearInterval(interval);
   }, [isOpen]);
 
-  const checkResults = useMemo(() => {
+  const checkResults = useMemo<ActiveStockCheckRow[]>(() => {
     if (activeOrders.length === 0) return [];
 
-    const fabricPiecesMap: Record<string, FabricCutPiece[]> = {};
+    const fabricPiecesMap: Record<
+      string,
+      { pieces: FabricCutPiece[]; itemId?: string; groupId?: string; rawName: string }
+    > = {};
     const otherMaterialsMap: Record<
       string,
-      { total: number; unit: string; category: 'profile' | 'hardware' | 'other' }
+      {
+        total: number;
+        unit: string;
+        category: 'profile' | 'hardware' | 'other';
+        itemId?: string;
+        groupId?: string;
+        rawName: string;
+      }
     > = {};
 
     activeOrders.forEach((order) => {
@@ -100,7 +138,7 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
         const productName = prod.name || '';
         const productQty = prod.quantity || 1;
         const parsedFabric = parseFabricFromVariant(variantText, productName);
-        const fabricSlots = extractProduct2DFabrics(prod);
+        const fabricSlots = extractProduct2DFabrics(prod, settings, catalogItems, catalogGroups);
         let multiFabricSlotsAdded = false;
 
         const rawComponents = prod.components || (prod as any).items || [];
@@ -124,10 +162,15 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
               fabricSlots.forEach((slot) => {
                 const fabricFullName = `Тканина ${slot.fabricName}`;
                 if (!fabricPiecesMap[fabricFullName]) {
-                  fabricPiecesMap[fabricFullName] = [];
+                  fabricPiecesMap[fabricFullName] = {
+                    pieces: [],
+                    itemId: slot.matchedItemId || item.itemId,
+                    groupId: slot.folderId || item.groupId,
+                    rawName: slot.materialName || slot.fabricName,
+                  };
                 }
                 for (let q = 0; q < productQty; q++) {
-                  fabricPiecesMap[fabricFullName].push({
+                  fabricPiecesMap[fabricFullName].pieces.push({
                     id: `${prod.id}-slot${slot.slotIndex}-${q}`,
                     orderId: order.id,
                     orderNumber: order.number,
@@ -140,21 +183,38 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
               return;
             }
 
-            const fabricFullName = parsedFabric
-              ? `Тканина ${parsedFabric.fabricName}`
+            const slot0 = fabricSlots[0];
+            const fabricDisplay = slot0?.fabricName
+              ? slot0.fabricName
+              : parsedFabric
+              ? parsedFabric.fabricName
               : item.variant
-              ? `Тканина ${item.variant}`
-              : 'Тканина';
+              ? item.variant
+              : item.material || 'Тканина';
+            const fabricFullName = `Тканина ${fabricDisplay}`;
 
             if (!fabricPiecesMap[fabricFullName]) {
-              fabricPiecesMap[fabricFullName] = [];
+              fabricPiecesMap[fabricFullName] = {
+                pieces: [],
+                itemId: slot0?.matchedItemId || item.itemId,
+                groupId: slot0?.folderId || item.groupId,
+                rawName: slot0?.materialName || fabricDisplay,
+              };
             }
 
-            const cutWidth = parsedFabric?.cutWidthM ? Math.round(parsedFabric.cutWidthM * 1000) : 1000;
-            const cutHeight = parsedFabric?.cutHeightM ? Math.round(parsedFabric.cutHeightM * 1000) : 1500;
+            const cutWidth = slot0?.cutWidthMm
+              ? slot0.cutWidthMm
+              : parsedFabric?.cutWidthM
+              ? Math.round(parsedFabric.cutWidthM * 1000)
+              : 1000;
+            const cutHeight = slot0?.cutHeightMm
+              ? slot0.cutHeightMm
+              : parsedFabric?.cutHeightM
+              ? Math.round(parsedFabric.cutHeightM * 1000)
+              : 1500;
 
             for (let q = 0; q < productQty; q++) {
-              fabricPiecesMap[fabricFullName].push({
+              fabricPiecesMap[fabricFullName].pieces.push({
                 id: `${prod.id}-${q}`,
                 orderId: order.id,
                 orderNumber: order.number,
@@ -167,7 +227,14 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
             const key = item.variant ? `${item.material} (${item.variant})` : item.material;
             const category = isProfile ? 'profile' : 'hardware';
             if (!otherMaterialsMap[key]) {
-              otherMaterialsMap[key] = { total: 0, unit: item.unit || 'шт', category };
+              otherMaterialsMap[key] = {
+                total: 0,
+                unit: item.unit || 'шт',
+                category,
+                itemId: item.itemId,
+                groupId: item.groupId,
+                rawName: item.material,
+              };
             }
             otherMaterialsMap[key].total += item.totalQuantity;
           }
@@ -175,13 +242,13 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
       });
     });
 
-    const results: StockCheckResult[] = [];
+    const results: ActiveStockCheckRow[] = [];
 
     // Тканини
-    Object.entries(fabricPiecesMap).forEach(([fabricName, pieces]) => {
+    Object.entries(fabricPiecesMap).forEach(([fabricName, entry]) => {
       let totalMeters = 0;
       try {
-        const cut2D = calculate2DCutting(pieces, {
+        const cut2D = calculate2DCutting(entry.pieces, {
           rollWidthMm: 2000,
           edgeTrimMm: 10,
           maxHeightDifferenceMm: 300,
@@ -190,7 +257,7 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
         });
         totalMeters = cut2D.totalConsumedMeters;
       } catch {
-        totalMeters = pieces.reduce((acc, p) => acc + p.heightMm / 1000, 0);
+        totalMeters = entry.pieces.reduce((acc, p) => acc + p.heightMm / 1000, 0);
       }
 
       const cleanFabric = fabricName.replace(/^тканина\s+/i, '').trim().toLowerCase();
@@ -205,6 +272,16 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
       const prodStock = stockItem ? stockItem.productionStock : 0;
       const mainStock = stockItem ? stockItem.mainStock : 0;
       const storageStocks = stockItem?.storageStocks || {};
+      const isControlled = isMaterialDeficitControlled(
+        {
+          itemId: entry.itemId,
+          groupId: entry.groupId,
+          materialName: entry.rawName || fabricName,
+        },
+        settings,
+        catalogItems,
+        catalogGroups
+      );
 
       results.push({
         materialName: fabricName,
@@ -217,6 +294,7 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
         isDeficitInProduction: prodStock < totalMeters,
         isAbsoluteDeficit: prodStock + mainStock < totalMeters,
         requiresRollSplit: totalMeters > 35,
+        isControlled,
       });
     });
 
@@ -235,6 +313,16 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
       const prodStock = stockItem ? stockItem.productionStock : 0;
       const mainStock = stockItem ? stockItem.mainStock : 0;
       const storageStocks = stockItem?.storageStocks || {};
+      const isControlled = isMaterialDeficitControlled(
+        {
+          itemId: data.itemId,
+          groupId: data.groupId,
+          materialName: data.rawName || materialName,
+        },
+        settings,
+        catalogItems,
+        catalogGroups
+      );
 
       results.push({
         materialName,
@@ -247,17 +335,19 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
         isDeficitInProduction: prodStock < data.total,
         isAbsoluteDeficit: prodStock + mainStock < data.total,
         requiresRollSplit: false,
+        isControlled,
       });
     });
 
     return results.sort((a, b) => {
+      if (a.isControlled !== b.isControlled) return a.isControlled ? -1 : 1;
       if (a.isAbsoluteDeficit !== b.isAbsoluteDeficit) return a.isAbsoluteDeficit ? -1 : 1;
       if (a.isDeficitInProduction !== b.isDeficitInProduction) return a.isDeficitInProduction ? -1 : 1;
       return b.requiredTotal - a.requiredTotal;
     });
-  }, [activeOrders, stock]);
+  }, [activeOrders, stock, settings, catalogItems, catalogGroups]);
 
-  // Заповнення початкових значень для переміщень та закупівель
+  // Заповнення початкових значень для переміщень та закупівель (автоматично відмічаємо лише контрольовані позиції)
   useEffect(() => {
     const initTransferSel: Record<string, boolean> = {};
     const initTransferQty: Record<string, number> = {};
@@ -269,15 +359,13 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
       const deficitShop = Math.max(0, Number((row.requiredTotal - row.productionStock).toFixed(2)));
       const deficitTotal = Math.max(0, Number((row.requiredTotal - (row.productionStock + row.mainStock)).toFixed(2)));
 
-      // Для переміщення (якщо є на основному складі)
       if (row.isDeficitInProduction && row.mainStock > 0) {
-        initTransferSel[row.materialName] = true;
+        initTransferSel[row.materialName] = row.isControlled;
         initTransferQty[row.materialName] = Math.min(deficitShop, row.mainStock);
       }
 
-      // Для замовлення постачальнику (якщо є абсолютний дефіцит)
       if (deficitTotal > 0) {
-        initPurchaseSel[row.materialName] = true;
+        initPurchaseSel[row.materialName] = row.isControlled;
         initPurchaseQty[row.materialName] = deficitTotal;
       }
     });
@@ -479,9 +567,21 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
                     const currentPurchaseQty = purchaseQuantities[row.materialName] ?? deficitTotal;
 
                     return (
-                      <tr key={idx} className="hover:bg-slate-800/30 transition-colors">
+                      <tr
+                        key={idx}
+                        className={`hover:bg-slate-800/30 transition-colors ${
+                          !row.isControlled ? 'opacity-60' : ''
+                        }`}
+                      >
                         <td className="p-3">
-                          <div className="font-bold text-slate-200">{row.materialName}</div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-slate-200">{row.materialName}</span>
+                            {!row.isControlled && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-400 text-[10px] font-bold">
+                                ІНФО
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] text-slate-500 uppercase tracking-wider">
                             {row.materialCategory}
                           </div>
@@ -590,7 +690,11 @@ export const ActiveOrdersMaterialsModal: React.FC<ActiveOrdersMaterialsModalProp
                         </td>
 
                         <td className="p-3 text-right">
-                          {row.isAbsoluteDeficit ? (
+                          {!row.isControlled ? (
+                            <span className="text-slate-400 bg-slate-800/80 px-2 py-1 rounded border border-slate-700 font-bold text-[11px]">
+                              ІНФО
+                            </span>
+                          ) : row.isAbsoluteDeficit ? (
                             <span className="text-rose-400 bg-rose-950/60 px-2 py-1 rounded border border-rose-800/50 font-bold text-[11px]">
                               Немає ❌
                             </span>

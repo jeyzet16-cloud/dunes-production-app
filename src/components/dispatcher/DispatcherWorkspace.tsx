@@ -60,7 +60,11 @@ interface DispatcherWorkspaceProps {
   onMovePriority: (orderId: string, direction: 'top' | 'up' | 'down') => void;
   onToggleUrgent?: (orderId: string) => void;
   onCancelDuplicateInBas: (orderId: string, orderNumber: string) => void;
-  onLaunchBatch: (selectedOrderIds: string[], scope: LaunchScope) => Promise<void>;
+  onLaunchBatch: (
+    selectedOrderIds: string[],
+    scope: LaunchScope,
+    shortages?: { fabricDeficit: boolean; profileDeficit: boolean }
+  ) => Promise<void>;
   onSendMessage?: (orderId: string, messageText: string, pauseReason?: string) => void;
   onOrdersUpdated?: (updatedOrders: ProductionOrder[]) => void;
 }
@@ -1370,7 +1374,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
                     onClick={() => setIsActiveMaterialsModalOpen(true)}
                     className="min-h-[44px] px-4 py-2 bg-slate-800 border border-sky-500/40 text-white rounded-xl text-xs sm:text-sm font-bold cursor-pointer dunes-scaled-btn"
                   >
-                    🧵 В роботі ({inWorkOrdersCount})
+                    📊 Матеріали в роботі ({inWorkOrdersCount})
                   </button>
 
                   <button
@@ -1438,6 +1442,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
               <DispatcherQueue
                 orders={sortedOrders}
                 role={role}
+                employeeId={session?.employee?.id}
                 onMovePriority={onMovePriority}
                 onStatusChange={onStatusChange}
                 onToggleUrgent={onToggleUrgent}
@@ -1445,6 +1450,8 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
                 onViewHistory={(order) => setSelectedHistoryOrder(order)}
                 onCancelDuplicateInBas={onCancelDuplicateInBas}
                 onRefreshOrders={() => syncProductionData(true)}
+                onOpenActiveMaterials={() => setIsActiveMaterialsModalOpen(true)}
+                onLaunchBatch={onLaunchBatch}
               />
             ),
           },
@@ -1477,6 +1484,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
         isOpen={isActiveMaterialsModalOpen}
         onClose={() => setIsActiveMaterialsModalOpen(false)}
         orders={sortedOrders}
+        onRefreshData={() => syncProductionData(true)}
       />
 
       <QueueSettingsModal
