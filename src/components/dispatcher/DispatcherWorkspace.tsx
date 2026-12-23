@@ -14,7 +14,6 @@ import { api } from '../../api/client';
 import { DispatcherQueue } from './DispatcherQueue';
 import { DispatcherAlertsCenter } from './DispatcherAlertsCenter';
 import {
-  AssemblyQueueDrawer,
   ProductionQueueStrip,
   type EnrichedDrawerOrder,
 } from '../cutter/AssemblyQueueDrawer';
@@ -1196,7 +1195,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
     return sortOrderQueue(escalatedOrders, queueConfig);
   }, [escalatedOrders, queueConfig, settings, catalogItems, catalogGroups]);
 
-  const [isFullQueueDrawerOpen, setIsFullQueueDrawerOpen] = useState(false);
+  const [queueOpenRequestToken, setQueueOpenRequestToken] = useState(0);
 
   const allEnrichedOrders: EnrichedDrawerOrder[] = useMemo(() => {
     const activeBatchOrders = sortedOrders.filter((o) => {
@@ -1339,7 +1338,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setIsFullQueueDrawerOpen(true)}
+                    onClick={() => setQueueOpenRequestToken((n) => n + 1)}
                     className="min-h-[44px] px-4 py-2 bg-amber-500/10 border border-amber-500/60 text-amber-300 rounded-xl text-xs sm:text-sm font-bold cursor-pointer dunes-scaled-btn"
                   >
                     📏 Стопка ({allEnrichedOrders.length})
@@ -1417,14 +1416,16 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
           {
             id: 'queue_strip',
             title: '📏 Стрічка черги запущеної пачки',
-            defaultOrder: layout.queueStripPosition === 'bottom' ? 5 : 3,
+            defaultOrder:
+              (layout.queueDockPosition || layout.queueStripPosition) === 'bottom' ? 90 : 3,
             defaultColSpan: 24,
             content: (
               <ProductionQueueStrip
                 tableId="dispatcher"
+                employeeId={session?.employee?.id}
                 tableOrders={allEnrichedOrders}
                 workstationTitle="Актуальна черга запущеної пачки в цеху"
-                onOpenDrawer={() => setIsFullQueueDrawerOpen(true)}
+                openRequestToken={queueOpenRequestToken}
               />
             ),
           },
@@ -1485,13 +1486,6 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
         catalogItems={catalogItems}
         orders={liveOrders}
         onConfigChanged={() => syncProductionData(true)}
-      />
-
-      <AssemblyQueueDrawer
-        isOpen={isFullQueueDrawerOpen}
-        onClose={() => setIsFullQueueDrawerOpen(false)}
-        tableOrders={allEnrichedOrders}
-        tableId="dispatcher"
       />
 
       <OrderHistoryModal

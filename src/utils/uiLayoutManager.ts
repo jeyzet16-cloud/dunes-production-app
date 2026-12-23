@@ -19,6 +19,9 @@ export type QueueFlowDirection =
   | 'top_to_bottom'
   | 'wrap';
 
+export type QueueDockPosition = 'top' | 'bottom' | 'left' | 'right';
+export type QueueVisibilityMode = 'pinned' | 'auto_hide';
+
 export type ScrollbarVisualMode = 'hidden' | 'thin_dark' | 'thin_accent';
 
 export interface WidgetBoxConfig {
@@ -86,6 +89,10 @@ export interface WorkstationUILayoutConfig {
   drawerWidthPx: number;
   drawerPosition: 'right' | 'left';
   queueStripPosition: 'top' | 'bottom' | 'collapsed';
+  queueDockPosition: QueueDockPosition;
+  queueVisibilityMode: QueueVisibilityMode;
+  queueAutoOpenOnCut: boolean;
+  queueAutoCloseSeconds: number;
   queueFlowDirection: QueueFlowDirection;
   canvasHeightVh: number;
   stripRulerHeightPx: number;
@@ -216,6 +223,10 @@ export const DEFAULT_UI_LAYOUT_CONFIG: WorkstationUILayoutConfig = {
   drawerWidthPx: 410,
   drawerPosition: 'right',
   queueStripPosition: 'top',
+  queueDockPosition: 'top',
+  queueVisibilityMode: 'pinned',
+  queueAutoOpenOnCut: false,
+  queueAutoCloseSeconds: 4,
   queueFlowDirection: 'left_to_right',
   canvasHeightVh: 64,
   stripRulerHeightPx: 84,
@@ -414,6 +425,28 @@ export function sanitizeUILayoutConfig(
     ? (raw.scrollbarMode as ScrollbarVisualMode)
     : 'thin_dark';
 
+  const validDockPositions: QueueDockPosition[] = ['top', 'bottom', 'left', 'right'];
+  const queueDockPosition: QueueDockPosition = validDockPositions.includes(
+    raw.queueDockPosition as QueueDockPosition
+  )
+    ? (raw.queueDockPosition as QueueDockPosition)
+    : raw.queueStripPosition === 'bottom'
+    ? 'bottom'
+    : 'top';
+
+  const queueVisibilityMode: QueueVisibilityMode =
+    raw.queueVisibilityMode === 'auto_hide' || raw.queueVisibilityMode === 'pinned'
+      ? raw.queueVisibilityMode
+      : raw.queueStripPosition === 'collapsed'
+      ? 'auto_hide'
+      : 'pinned';
+
+  const rawCloseSec = Number(raw.queueAutoCloseSeconds);
+  const queueAutoCloseSeconds =
+    Number.isFinite(rawCloseSec) && rawCloseSec >= 0 && rawCloseSec <= 30
+      ? Math.round(rawCloseSec)
+      : 4;
+
   return {
     gridColumns: Math.round(clamp(raw.gridColumns, 12, 100, 100)),
     gridStepPx: Math.round(clamp(raw.gridStepPx, 1, 50, 5)),
@@ -432,17 +465,21 @@ export function sanitizeUILayoutConfig(
     globalTextColor: raw.globalTextColor,
     globalAccentColor: raw.globalAccentColor,
     scrollbarMode,
-    queueCardWidthPx: Math.round(clamp(raw.queueCardWidthPx, 160, 380, 215)),
+    queueCardWidthPx: Math.round(clamp(raw.queueCardWidthPx, 160, 380, 260)),
     packCardWidthPx: Math.round(clamp(raw.packCardWidthPx, 240, 540, 340)),
-    drawerWidthPx: Math.round(clamp(raw.drawerWidthPx, 280, 640, 380)),
+    drawerWidthPx: Math.round(clamp(raw.drawerWidthPx, 280, 640, 410)),
     drawerPosition: raw.drawerPosition === 'left' ? 'left' : 'right',
     queueStripPosition:
       raw.queueStripPosition === 'bottom' || raw.queueStripPosition === 'collapsed'
         ? raw.queueStripPosition
         : 'top',
+    queueDockPosition,
+    queueVisibilityMode,
+    queueAutoOpenOnCut: Boolean(raw.queueAutoOpenOnCut ?? false),
+    queueAutoCloseSeconds,
     queueFlowDirection,
     canvasHeightVh: Math.round(clamp(raw.canvasHeightVh, 35, 88, 64)),
-    stripRulerHeightPx: Math.round(clamp(raw.stripRulerHeightPx, 52, 180, 76)),
+    stripRulerHeightPx: Math.round(clamp(raw.stripRulerHeightPx, 52, 180, 84)),
     widgets: mergedWidgets,
     elementStyles:
       raw.elementStyles && typeof raw.elementStyles === 'object' ? raw.elementStyles : {},

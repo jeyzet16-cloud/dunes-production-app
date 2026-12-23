@@ -876,18 +876,149 @@ export const UILayoutCustomizerModal: React.FC<UILayoutCustomizerModalProps> = (
                 </div>
               </div>
 
-              {/* Напрямок укладання блоку Черги (Зліва направо або Знизу вверх коли стоїть збоку) */}
-              <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5">
-                <span className="text-slate-300 block font-bold">
-                  📏 Напрямок укладання блоку Черги:
+              {/* Налаштування єдиної панелі черги */}
+              <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800 space-y-2.5">
+                <span className="text-slate-200 block font-bold">
+                  📏 Єдина панель черги (позиція, режим та авто-відкриття):
                 </span>
-                <div className="grid grid-cols-2 gap-1.5">
+
+                <div className="grid grid-cols-4 gap-1.5">
                   {(
                     [
-                      { id: 'left_to_right', label: '➡ Зліва направо (Стрічка)' },
-                      { id: 'bottom_to_top', label: '⬆ Знизу вверх (Стопка #1 внизу)' },
-                      { id: 'top_to_bottom', label: '⬇ Зверху вниз (Список)' },
-                      { id: 'wrap', label: '🧩 Плиткою (Під ширину вікна)' },
+                      { id: 'top', label: '⬆ Зверху' },
+                      { id: 'bottom', label: '⬇ Знизу' },
+                      { id: 'left', label: '⬅ Зліва' },
+                      { id: 'right', label: '➡ Справа' },
+                    ] as const
+                  ).map((pos) => (
+                    <button
+                      key={pos.id}
+                      type="button"
+                      onClick={() => {
+                        if (pos.id === 'top' || pos.id === 'bottom') {
+                          const prevBox =
+                            layout.widgets?.queue_strip || DEFAULT_WIDGETS_MAP.queue_strip;
+                          updateLiveLayout({
+                            queueDockPosition: pos.id,
+                            queueStripPosition: pos.id,
+                            widgets: {
+                              ...(layout.widgets || {}),
+                              queue_strip: {
+                                ...prevBox,
+                                order: pos.id === 'bottom' ? 90 : 1,
+                              },
+                            },
+                          });
+                        } else {
+                          updateLiveLayout({
+                            queueDockPosition: pos.id,
+                            drawerPosition: pos.id,
+                          });
+                        }
+                      }}
+                      className={`py-1.5 px-2 rounded-lg font-bold border cursor-pointer ${
+                        (layout.queueDockPosition || 'top') === pos.id
+                          ? 'bg-sky-600 border-sky-400 text-white'
+                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {pos.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLiveLayout({
+                        queueVisibilityMode: 'pinned',
+                        queueStripPosition:
+                          layout.queueDockPosition === 'bottom' ? 'bottom' : 'top',
+                      })
+                    }
+                    className={`py-1.5 px-2 rounded-lg font-bold border cursor-pointer ${
+                      (layout.queueVisibilityMode || 'pinned') === 'pinned'
+                        ? 'bg-emerald-600 border-emerald-400 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    📌 Фіксована
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLiveLayout({
+                        queueVisibilityMode: 'auto_hide',
+                        queueStripPosition: 'collapsed',
+                      })
+                    }
+                    className={`py-1.5 px-2 rounded-lg font-bold border cursor-pointer ${
+                      layout.queueVisibilityMode === 'auto_hide'
+                        ? 'bg-amber-600 border-amber-400 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    🙈 Ховається
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateLiveLayout({ queueAutoOpenOnCut: false })}
+                    className={`py-1.5 px-2 rounded-lg font-bold border cursor-pointer ${
+                      !layout.queueAutoOpenOnCut
+                        ? 'bg-slate-700 border-slate-400 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    🔕 Не відкривати при різі
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateLiveLayout({ queueAutoOpenOnCut: true })}
+                    className={`py-1.5 px-2 rounded-lg font-bold border cursor-pointer ${
+                      layout.queueAutoOpenOnCut
+                        ? 'bg-sky-600 border-sky-400 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    🔔 Відкривати при різі
+                  </button>
+                </div>
+
+                {layout.queueVisibilityMode === 'auto_hide' && layout.queueAutoOpenOnCut && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-400 font-bold">Автозакриття:</span>
+                    {[
+                      { sec: 0, label: 'Вручну' },
+                      { sec: 4, label: '4 сек' },
+                      { sec: 6, label: '6 сек' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.sec}
+                        type="button"
+                        onClick={() => updateLiveLayout({ queueAutoCloseSeconds: opt.sec })}
+                        className={`px-2 py-1 rounded-lg font-bold border cursor-pointer ${
+                          (layout.queueAutoCloseSeconds ?? 4) === opt.sec
+                            ? 'bg-amber-600 border-amber-400 text-white'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800/80">
+                  {(
+                    [
+                      { id: 'left_to_right', label: '➡ В ряд (Зліва направо)' },
+                      { id: 'wrap', label: '🧩 Плиткою' },
+                      { id: 'top_to_bottom', label: '⬇ Зверху вниз (#1→#N)' },
+                      { id: 'bottom_to_top', label: '⬆ Знизу вверх' },
                     ] as const
                   ).map((dir) => (
                     <button
@@ -965,31 +1096,8 @@ export const UILayoutCustomizerModal: React.FC<UILayoutCustomizerModalProps> = (
 
                 <div className="p-2 bg-slate-950 rounded-xl border border-slate-800 space-y-1">
                   <div className="flex justify-between font-bold">
-                    <span>Виїзна бічна стопка:</span>
-                    <div className="flex gap-1">
-                      <button
-                        type="button"
-                        onClick={() => updateLiveLayout({ drawerPosition: 'left' })}
-                        className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
-                          layout.drawerPosition === 'left'
-                            ? 'bg-sky-600 text-white'
-                            : 'bg-slate-900 text-slate-400'
-                        }`}
-                      >
-                        ⬅ Зліва
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateLiveLayout({ drawerPosition: 'right' })}
-                        className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
-                          layout.drawerPosition === 'right'
-                            ? 'bg-sky-600 text-white'
-                            : 'bg-slate-900 text-slate-400'
-                        }`}
-                      >
-                        Справа ➡
-                      </button>
-                    </div>
+                    <span>Ширина бічної панелі черги:</span>
+                    <span className="font-mono text-sky-300">{layout.drawerWidthPx}px</span>
                   </div>
                   <input
                     type="range"

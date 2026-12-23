@@ -11,6 +11,7 @@ import { CanvasBufferPanel } from './CanvasBufferPanel';
 import { CanvasStripSvgList } from './CanvasStripSvgList';
 import {
   calculateStripLayout,
+  optimize2DStripLayout,
   STRIP_BASE_VISUAL_HEIGHT,
   STRIP_GAP,
   type CutStrip,
@@ -69,7 +70,9 @@ interface InteractiveCuttingCanvasProps {
   onLayoutChange?: (layout: SavedStripLayout[]) => void;
   onSelectStrip: (strip: CutStrip) => void;
   onToggleRotate?: (taskId: string) => void;
+  onApplyRotations?: (rotations: Record<string, boolean>) => void;
   onTasksReordered?: (newTasks: FabricCutTaskItem[]) => void;
+  onResetTaskOrder?: () => void;
   onRequestDefectUnlock?: () => void;
   onDefectsUpdated?: (defects: FabricDefectZone[]) => void;
   onActionWithReason?: (
@@ -122,10 +125,12 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
   onEdgeTrimChange,
   onSelectStrip,
   onTasksReordered,
+  onResetTaskOrder,
   onDefectsUpdated,
   onActionWithReason: _onActionWithReason,
   onRequestDefectUnlock,
   onToggleRotate,
+  onApplyRotations,
   onPlanLengthCalculated,
   strictQueueOrder = false,
 }) => {
@@ -137,6 +142,7 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [zoomScale, setZoomScale] = useState<number>(1.0);
   const [isDefectMode, setIsDefectMode] = useState(false);
+  const [optimizationFeedback, setOptimizationFeedback] = useState<string | null>(null);
 
   const isFullScreenActive = isFullscreen || isFullWorkspace;
   const canEditLayout = !isBaselineLocked || isRevisionUnlocked;
@@ -157,7 +163,14 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
 
   useEffect(() => {
     setDefects(savedDefects || []);
+    setOptimizationFeedback(null);
   }, [savedDefects, fabricName, activeRollId]);
+
+  useEffect(() => {
+    if (!optimizationFeedback) return;
+    const t = setTimeout(() => setOptimizationFeedback(null), 6000);
+    return () => clearTimeout(t);
+  }, [optimizationFeedback]);
 
   useEffect(() => {
     setLockedStrips(savedLayout || null);
@@ -1500,6 +1513,71 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
 
   const activeFirstStrip = strips.find((s) => !s.isFullyCut) || strips[0];
 
+  const uncutActiveTasksCount = useMemo(
+    () =>
+      activeTasks.filter(
+        (t) => !t.isCut && !Boolean((t as any).isSubmittedToBas)
+      ).length,
+    [activeTasks]
+  );
+
+  const handleOptimizeLayout = () => {
+    if (isReadOnly || !canEditLayout) return;
+    const res = optimize2DStripLayout({
+      activeTasks,
+      allTasks: tasks,
+      rollWidthMm,
+      trimLeft,
+      trimRight,
+      minRemnantWidthMm,
+      maxHeightDifferenceMm,
+      maxDefectExtensionMm,
+      defects,
+      lockedStrips,
+      bufferedTaskIds,
+    });
+
+    const baseM = (res.baselineLengthMm / 1000).toFixed(2);
+    const optM = (res.optimizedLengthMm / 1000).toFixed(2);
+
+    if (res.changed) {
+      if (Object.keys(res.rotatedTaskIds).length > 0 && onApplyRotations) {
+        onApplyRotations(res.rotatedTaskIds);
+      }
+      saveLockedLayout(serializeStripsToSavedLayout(res.strips));
+      if (res.savedMm > 0) {
+        const savedM = (res.savedMm / 1000).toFixed(2);
+        setOptimizationFeedback(
+          `✅ Оптимізовано: економія ${savedM} м (було ${baseM} м ➔ ${optM} м, смуг: ${res.baselineStripCount} ➔ ${res.optimizedStripCount})`
+        );
+      } else {
+        setOptimizationFeedback(
+          `✅ Оптимізовано розташування смуг і залишків (${optM} м, смуг: ${res.optimizedStripCount})`
+        );
+      }
+    } else {
+      setOptimizationFeedback(`✓ Поточна розкладка по черзі вже оптимальна (${baseM} м)`);
+    }
+  };
+
+  const handleResetToQueueOrder = () => {
+    if (isReadOnly || !canEditLayout) return;
+    const frozenCutStrips = strips.filter(
+      (s) =>
+        s.isFullyCut ||
+        s.pieces.some((p) => Boolean(p.task?.isCut || (p.task as any)?.isSubmittedToBas))
+    );
+    if (frozenCutStrips.length > 0) {
+      saveLockedLayout(serializeStripsToSavedLayout(frozenCutStrips));
+    } else {
+      saveLockedLayout([]);
+    }
+    if (onResetTaskOrder) {
+      onResetTaskOrder();
+    }
+    setOptimizationFeedback('↩️ Повернуто стандартний порядок черги диспетчера');
+  };
+
   return (
     <div
       ref={containerRef}
@@ -1538,6 +1616,12 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
         onRestoreToFreeSlot={handleRestoreToFreeSlot}
         onRestoreToEndOfQueue={handleRestoreToEndOfQueue}
         getCanvasRollId={getCanvasRollId}
+        onOptimizeLayout={handleOptimizeLayout}
+        onResetToQueueOrder={handleResetToQueueOrder}
+        hasCustomOrOptimizedLayout={Boolean(lockedStrips && lockedStrips.length > 0)}
+        optimizationFeedback={optimizationFeedback}
+        onDismissOptimizationFeedback={() => setOptimizationFeedback(null)}
+        canOptimize={uncutActiveTasksCount >= 2}
       />
 
       {/* Стіл розкрою смуг з динамічною висотою з конструктора вигляду */}

@@ -37,6 +37,12 @@ interface CanvasBufferPanelProps {
   onRestoreToFreeSlot: (piece: BufferedCutPiece) => void;
   onRestoreToEndOfQueue: (piece: BufferedCutPiece) => void;
   getCanvasRollId: (r: RollStockItem | null | undefined, idx?: number) => string;
+  onOptimizeLayout?: () => void;
+  onResetToQueueOrder?: () => void;
+  hasCustomOrOptimizedLayout?: boolean;
+  optimizationFeedback?: string | null;
+  onDismissOptimizationFeedback?: () => void;
+  canOptimize?: boolean;
 }
 
 export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
@@ -70,6 +76,12 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
   onRestoreToFreeSlot,
   onRestoreToEndOfQueue,
   getCanvasRollId,
+  onOptimizeLayout,
+  onResetToQueueOrder,
+  hasCustomOrOptimizedLayout = false,
+  optimizationFeedback = null,
+  onDismissOptimizationFeedback,
+  canOptimize = false,
 }) => {
   return (
     <>
@@ -140,6 +152,35 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
             </button>
           </div>
 
+          {onOptimizeLayout && (
+            <button
+              type="button"
+              disabled={isReadOnly || !canEditLayout || !canOptimize}
+              onClick={onOptimizeLayout}
+              title="Оптимально перерозкласти невідрізані деталі на рулоні з урахуванням кромки, допуску висот, залишків та дозволеного повороту"
+              className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-black transition-all border flex items-center gap-1.5 dunes-scaled-btn ${
+                isReadOnly || !canEditLayout || !canOptimize
+                  ? 'bg-slate-900 border-slate-800 text-slate-600 cursor-not-allowed opacity-50'
+                  : 'bg-emerald-600/20 hover:bg-emerald-600/35 border-emerald-500/70 text-emerald-200 shadow-sm cursor-pointer'
+              }`}
+            >
+              <span>🧩</span>
+              <span>Оптимізувати розкрій</span>
+            </button>
+          )}
+
+          {onResetToQueueOrder && hasCustomOrOptimizedLayout && canEditLayout && !isReadOnly && (
+            <button
+              type="button"
+              onClick={onResetToQueueOrder}
+              title="Повернути стандартний порядок деталей по черзі диспетчера"
+              className="min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 flex items-center gap-1.5 cursor-pointer dunes-scaled-btn"
+            >
+              <span>↩️</span>
+              <span>По черзі</span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={isReadOnly}
@@ -186,6 +227,21 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {optimizationFeedback && (
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-emerald-950/70 border border-emerald-500/60 text-emerald-200 text-xs sm:text-sm font-bold shadow">
+          <span>{optimizationFeedback}</span>
+          {onDismissOptimizationFeedback && (
+            <button
+              type="button"
+              onClick={onDismissOptimizationFeedback}
+              className="min-w-[34px] min-h-[34px] rounded-lg bg-emerald-900/60 hover:bg-emerald-800 text-emerald-100 font-bold cursor-pointer flex items-center justify-center shrink-0"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 2. Компактний буфер очікування над полотном */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 space-y-2 shadow-inner">

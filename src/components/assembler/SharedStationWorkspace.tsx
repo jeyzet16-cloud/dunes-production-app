@@ -37,7 +37,6 @@ import { QuickPackagingModal } from '../cutter/QuickPackagingModal';
 import { BatchStackModal } from '../cutter/BatchStackModal';
 import { RepairDisassemblyPanel } from '../cutter/RepairDisassemblyPanel';
 import {
-  AssemblyQueueDrawer,
   ProductionQueueStrip,
   type EnrichedDrawerOrder,
 } from '../cutter/AssemblyQueueDrawer';
@@ -160,7 +159,7 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
     'ready_for_station'
   );
   const [focusedOrderIndex, setFocusedOrderIndex] = useState<number>(0);
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [cutEventToken, setCutEventToken] = useState(0);
   const [isStackModalOpen, setIsStackModalOpen] = useState(false);
   const [recentlyDoneTaskId, setRecentlyDoneTaskId] = useState<string | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
@@ -751,6 +750,7 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
     setPieceStates(updatedStates);
     setBatchItems(nextBatch);
     setRecentlyDoneTaskId(unit.curtainPieceId);
+    setCutEventToken((n) => n + 1);
 
     if (unit.curtainNumber < totalCurtainsInOrder) {
       setFocusedCurtainByOrder((prev) => ({
@@ -797,6 +797,7 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
     setBatchItems(nextBatch);
     if (nextDone) {
       setRecentlyDoneTaskId(unit.curtainPieceId);
+      setCutEventToken((n) => n + 1);
       if (unit.curtainNumber < totalCurtainsInOrder) {
         setFocusedCurtainByOrder((prev) => ({
           ...prev,
@@ -1190,10 +1191,11 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
   const queueStripElem = (
     <ProductionQueueStrip
       tableId={selectedTableId}
+      employeeId={session.employee.id}
       tableOrders={stationQueueOrders}
       workstationTitle={`${activeTable?.name || 'Стіл'}`}
       recentlyCutTaskId={recentlyDoneTaskId}
-      onOpenDrawer={() => setIsDrawerOpen(true)}
+      cutEventToken={cutEventToken}
     />
   );
 
@@ -1336,8 +1338,9 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
           },
           {
             id: 'queue_strip',
-            title: '📏 Стрічка черги штор (Зліва ➔ Направо)',
-            defaultOrder: 2,
+            title: '📏 Панель черги штор',
+            defaultOrder:
+              (layout.queueDockPosition || layout.queueStripPosition) === 'bottom' ? 90 : 2,
             defaultColSpan: 24,
             content: queueStripElem,
           },
@@ -1474,14 +1477,6 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
             ),
           },
         ]}
-      />
-
-      <AssemblyQueueDrawer
-        isOpen={isDrawerOpen}
-        onClose={() => setIsDrawerOpen(false)}
-        tableOrders={stationQueueOrders}
-        recentlyCutTaskId={recentlyDoneTaskId}
-        tableId={selectedTableId}
       />
 
       <BatchStackModal

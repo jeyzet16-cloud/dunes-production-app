@@ -52,7 +52,6 @@ import {
   type FabricOrderAllocationItem,
 } from './CutterRollAllocationBar';
 import {
-  AssemblyQueueDrawer,
   ProductionQueueStrip,
   type EnrichedDrawerOrder,
 } from './AssemblyQueueDrawer';
@@ -131,7 +130,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
   const [isPackagingModalOpen, setIsPackagingModalOpen] = useState(false);
   const [tableBufferedPieces, setTableBufferedPieces] = useState<Record<string, BufferedCutPiece[]>>({});
 
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [cutEventToken, setCutEventToken] = useState(0);
   const [recentlyCutTaskId, setRecentlyCutTaskId] = useState<string | null>(null);
   const [isStackModalOpen, setIsStackModalOpen] = useState(false);
   const [pendingRemnantAudits, setPendingRemnantAudits] = useState<any[]>([]);
@@ -1351,6 +1350,27 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
     persistCutterStateToBas({ customTaskOrder: mergedIds });
   };
 
+  const handleResetRollTaskOrder = () => {
+    const currentRollTaskIds = new Set(currentRollTasks.map((t) => t.id));
+    const remainingIds = customOrderIds.filter((id) => !currentRollTaskIds.has(id));
+    setCustomOrderIds(remainingIds);
+    persistCutterStateToBas({ customTaskOrder: remainingIds });
+  };
+
+  const handleApplyBatchRotations = (rotations: Record<string, boolean>) => {
+    const entries = Object.entries(rotations);
+    if (entries.length === 0) return;
+    setCutTaskStates((prev) => {
+      const updated = { ...prev };
+      entries.forEach(([taskId, isRotated]) => {
+        const cur = updated[taskId] || { isCut: false, isRotated: false };
+        updated[taskId] = { ...cur, isRotated: Boolean(isRotated) };
+      });
+      persistCutterStateToBas({ taskStates: updated });
+      return updated;
+    });
+  };
+
   const isCurrentRollInWorkshop =
     currentFabricRolls.some((r) => r.quantity > 0) ||
     isFabricInWorkshop(currentRollName || '');
@@ -1416,7 +1436,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
           },
         ]);
         setRecentlyCutTaskId(taskId);
-        setIsDrawerOpen(true);
+        setCutEventToken((n) => n + 1);
       } else {
         saveBatchItems(batchItems.filter((b) => b.taskId !== taskId));
       }
@@ -1623,10 +1643,12 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
   const queueStripEl = (
     <ProductionQueueStrip
       tableId={activeTableId}
+      employeeId={currentSession.employee.id}
       tableOrders={tableOrders}
       workstationTitle={`Розкладка 2D (${activeTable?.name || 'Стіл'})`}
+      activeRollName={currentRollName}
       recentlyCutTaskId={recentlyCutTaskId}
-      onOpenDrawer={() => setIsDrawerOpen(true)}
+      cutEventToken={cutEventToken}
     />
   );
 
@@ -1650,8 +1672,9 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
         widgets={[
           {
             id: 'queue_strip',
-            title: '📏 Горизонтальна стрічка черги 2D',
-            defaultOrder: layout.queueStripPosition === 'bottom' ? 5 : 1,
+            title: '📏 Панель черги 2D',
+            defaultOrder:
+              (layout.queueDockPosition || layout.queueStripPosition) === 'bottom' ? 90 : 1,
             defaultColSpan: 24,
             content: queueStripEl,
           },
@@ -1999,24 +2022,14 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
                   }
                   onToggleCut={handleToggleCut}
                   onToggleRotate={handleToggleRotate}
+                  onApplyRotations={handleApplyBatchRotations}
                   onTasksReordered={handleTasksReordered}
+                  onResetTaskOrder={handleResetRollTaskOrder}
                   onReportDefect={(task) => setDefectModalTask(task)}
                 />
               ) : null,
           },
         ]}
-      />
-
-      <AssemblyQueueDrawer
-        isOpen={isDrawerOpen}
-        onClose={() => {
-          setIsDrawerOpen(false);
-          setRecentlyCutTaskId(null);
-        }}
-        tableOrders={tableOrders}
-        activeRollName={currentRollName}
-        recentlyCutTaskId={recentlyCutTaskId}
-        tableId={activeTableId}
       />
 
       <BatchStackModal

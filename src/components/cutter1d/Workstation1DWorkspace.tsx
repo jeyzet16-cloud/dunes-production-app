@@ -20,7 +20,6 @@ import {
 } from '../../utils/fabricParser';
 import { getCurrentSession } from '../../utils/authManager';
 import {
-  AssemblyQueueDrawer,
   ProductionQueueStrip,
   type EnrichedDrawerOrder,
 } from '../cutter/AssemblyQueueDrawer';
@@ -147,7 +146,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
   const [isPackagingModalOpen, setIsPackagingModalOpen] = useState(false);
   const [isSubmittingBatch, setIsSubmittingBatch] = useState(false);
   const [filterTab, setFilterTab] = useState<'ready' | 'waiting_upstream'>('ready');
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [cutEventToken, setCutEventToken] = useState(0);
   const [recentlyCut1DTaskId, setRecentlyCut1DTaskId] = useState<string | null>(null);
 
   const liveStateRef = useRef<CutterLiveState | null>(null);
@@ -363,7 +362,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
         : taskIdOrIds;
       setRecentlyCut1DTaskId(lastId ? lastId.replace(/-s\d+$/, '') : null);
       if (options?.confirmPack || (!options && !Array.isArray(taskIdOrIds))) {
-        setIsDrawerOpen(true);
+        setCutEventToken((n) => n + 1);
       }
     },
     [handleToggle1DCut]
@@ -604,10 +603,12 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
     <ProductionQueueStrip
       key="queue_strip"
       tableId={activeTable?.id}
+      employeeId={currentSession.employee.id}
       tableOrders={tableOrders1D}
+      activeRollName={current1DKey}
       workstationTitle={`Черга 1D (${activeTable?.name || 'Стіл'})`}
       recentlyCutTaskId={recentlyCut1DTaskId}
-      onOpenDrawer={() => setIsDrawerOpen(true)}
+      cutEventToken={cutEventToken}
     />
   );
 
@@ -631,8 +632,9 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
         widgets={[
           {
             id: 'queue_strip',
-            title: '📏 Горизонтальна стрічка черги 1D',
-            defaultOrder: layout.queueStripPosition === 'bottom' ? 3 : 1,
+            title: '📏 Панель черги 1D',
+            defaultOrder:
+              (layout.queueDockPosition || layout.queueStripPosition) === 'bottom' ? 90 : 1,
             defaultColSpan: 24,
             content: queueStripElement,
           },
@@ -740,15 +742,6 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
               ) : null,
           },
         ]}
-      />
-
-      <AssemblyQueueDrawer
-        isOpen={isDrawerOpen}
-        onClose={() => setIsDrawerOpen(false)}
-        tableOrders={tableOrders1D}
-        activeRollName={current1DKey}
-        recentlyCutTaskId={recentlyCut1DTaskId}
-        tableId={activeTable?.id}
       />
 
       <BatchStackModal

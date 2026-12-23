@@ -66,10 +66,12 @@ interface FabricRollCuttingCardProps {
   ) => void;
   onToggleCut: (taskId: string) => void;
   onToggleRotate?: (taskId: string) => void;
+  onApplyRotations?: (rotations: Record<string, boolean>) => void;
   onSaveDefects?: (fabricName: string, defects: FabricDefectZone[]) => void;
   onSaveRemnantAudit?: (auditItem: any) => void;
   onActSubmitted?: () => void;
   onTasksReordered?: (newTasks: FabricCutTaskItem[]) => void;
+  onResetTaskOrder?: () => void;
   onReportDefect: (task: FabricCutTaskItem) => void;
   leftTopSlot?: React.ReactNode;
   leftBottomSlot?: React.ReactNode;
@@ -108,10 +110,12 @@ export const FabricRollCuttingCard: React.FC<FabricRollCuttingCardProps> = ({
   onRequestPlanChange,
   onToggleCut,
   onToggleRotate,
+  onApplyRotations,
   onRequestDefectUnlock,
   onSaveDefects,
   onSaveRemnantAudit,
   onTasksReordered,
+  onResetTaskOrder,
   onReportDefect,
   leftTopSlot,
   leftBottomSlot,
@@ -1273,7 +1277,9 @@ export const FabricRollCuttingCard: React.FC<FabricRollCuttingCardProps> = ({
           onLayoutChange={(layout) => onSaveLayout && onSaveLayout(fabricName, layout)}
           onSelectStrip={(strip) => setSelectedStrip(strip)}
           onTasksReordered={onTasksReordered}
+          onResetTaskOrder={onResetTaskOrder}
           onToggleRotate={onToggleRotate}
+          onApplyRotations={onApplyRotations}
           onRequestDefectUnlock={onRequestDefectUnlock}
           strictQueueOrder={strictQueueOrder}
           onPlanLengthCalculated={(m, liveStrips) => {

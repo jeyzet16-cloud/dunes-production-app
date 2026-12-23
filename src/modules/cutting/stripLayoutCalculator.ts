@@ -54,7 +54,7 @@ export interface CutStrip {
 export const STRIP_BASE_VISUAL_HEIGHT = 220;
 export const STRIP_GAP = 30;
 
-interface CalculateStripLayoutOptions {
+export interface CalculateStripLayoutOptions {
   activeTasks: FabricCutTaskItem[];
   allTasks: FabricCutTaskItem[];
   rollWidthMm: number;
@@ -554,4 +554,369 @@ export function calculateStripLayout({
   });
 
   return [...preservedStrips, ...processedUncutStrips];
+}
+
+export interface Optimize2DStripResult {
+  strips: CutStrip[];
+  rotatedTaskIds: Record<string, boolean>;
+  baselineLengthMm: number;
+  optimizedLengthMm: number;
+  savedMm: number;
+  baselineStripCount: number;
+  optimizedStripCount: number;
+  changed: boolean;
+}
+
+function serializeCutStripsForOptimizer(strips: CutStrip[]): SavedStripLayout[] {
+  return strips.map((s, idx) => ({
+    id: s.id || `strip-${idx + 1}`,
+    index: idx + 1,
+    heightMm: s.heightMm,
+    baseHeightMm: s.baseHeightMm ?? s.heightMm,
+    zebraAdjustMm: s.zebraAdjustMm ?? 0,
+    yMm: s.yMm,
+    schematicY: s.schematicY,
+    schematicHeight: s.schematicHeight,
+    pieces: s.pieces.map((p) => ({
+      taskId: p.task.id,
+      xMm: p.xMm,
+      widthMm: p.widthMm,
+      heightMm: p.heightMm,
+      baseHeightMm: p.baseHeightMm ?? p.heightMm,
+      marginReducedMm: p.marginReducedMm ?? 0,
+      pocket: p.pocket,
+    })),
+    remnants: s.remnants,
+    remnantStartX: s.remnantStartX,
+    remnantWidthMm: s.remnantWidthMm,
+    isFullyCut: s.isFullyCut,
+    isTechnical: s.isTechnical,
+    isTechnicalDefectStrip: s.isTechnicalDefectStrip,
+  }));
+}
+
+function getEffectivePieceDims(t: FabricCutTaskItem) {
+  return {
+    w: t.isRotated90 ? t.cutHeightMm : t.cutWidthMm,
+    h: t.isRotated90 ? t.cutWidthMm : t.cutHeightMm,
+  };
+}
+
+/**
+ * Оптимізатор 2D-розкрою: бере стандартну чергу диспетчера, залишає вже відрізані смуги
+ * замороженими, перебирає 6 стратегій укладання (включно з Best-Fit по ширині й дозволеним поворотом 90°)
+ * з урахуванням кромки, прорізу 10 мм, maxHeightDifferenceMm, minRemnantWidthMm та зон браку,
+ * і повертає найкращий варіант з мінімальною довжиною рулону / кількістю смуг / брухтом.
+ */
+export function optimize2DStripLayout(
+  options: Omit<CalculateStripLayoutOptions, 'strictQueueOrder'>
+): Optimize2DStripResult {
+  const {
+    activeTasks,
+    allTasks,
+    rollWidthMm,
+    trimLeft,
+    trimRight,
+    minRemnantWidthMm,
+    maxHeightDifferenceMm,
+    bufferedTaskIds,
+  } = options;
+
+  // 1. Заморожуємо виключно вже відрізані / здані смуги з поточної розкладки
+  const currentStrict = calculateStripLayout({
+    ...options,
+    strictQueueOrder: true,
+  });
+
+  const frozenCutStrips = currentStrict.filter(
+    (s) =>
+      s.isFullyCut ||
+      s.pieces.some((p) => Boolean(p.task?.isCut || (p.task as any)?.isSubmittedToBas))
+  );
+  const frozenLockedStrips =
+    frozenCutStrips.length > 0 ? serializeCutStripsForOptimizer(frozenCutStrips) : null;
+
+  const frozenTaskIds = new Set<string>();
+  frozenCutStrips.forEach((s) => s.pieces.forEach((p) => frozenTaskIds.add(p.task.id)));
+
+  // Базова розкладка чисто по черзі диспетчера (для всіх невідрізаних деталей)
+  const baselineStrips = calculateStripLayout({
+    ...options,
+    lockedStrips: frozenLockedStrips,
+    strictQueueOrder: true,
+  });
+  const baselineLengthMm = baselineStrips.reduce((sum, s) => sum + s.heightMm, 0);
+
+  const bufferedSet = new Set(bufferedTaskIds || []);
+  const uncutTasks = activeTasks.filter(
+    (t) =>
+      !frozenTaskIds.has(t.id) &&
+      !bufferedSet.has(t.id) &&
+      !Boolean(t.isCut || (t as any).isSubmittedToBas)
+  );
+
+  if (uncutTasks.length < 2) {
+    return {
+      strips: baselineStrips,
+      rotatedTaskIds: {},
+      baselineLengthMm,
+      optimizedLengthMm: baselineLengthMm,
+      savedMm: 0,
+      baselineStripCount: baselineStrips.length,
+      optimizedStripCount: baselineStrips.length,
+      changed: false,
+    };
+  }
+
+  const usableWidth = Math.max(200, rollWidthMm - trimLeft - trimRight);
+  const queueIndexMap = new Map<string, number>();
+  uncutTasks.forEach((t, idx) => queueIndexMap.set(t.id, idx));
+
+  const originalRotationMap = new Map<string, boolean>();
+  uncutTasks.forEach((t) => originalRotationMap.set(t.id, Boolean(t.isRotated90)));
+
+  interface CandidateScore {
+    totalLengthMm: number;
+    stripCount: number;
+    totalScrapMm: number;
+    queueInversions: number;
+  }
+
+  const scoreStrips = (strips: CutStrip[]): CandidateScore => {
+    const totalLengthMm = strips.reduce((sum, s) => sum + s.heightMm, 0);
+    const stripCount = strips.length;
+    const totalScrapMm = strips.reduce(
+      (sum, s) =>
+        sum +
+        (s.remnants || [])
+          .filter((r) => r.isScrap)
+          .reduce((rs, r) => rs + r.widthMm, 0),
+      0
+    );
+
+    const placedSeq: number[] = [];
+    strips.forEach((s) => {
+      s.pieces.forEach((p) => {
+        const qIdx = queueIndexMap.get(p.task.id);
+        if (qIdx !== undefined) placedSeq.push(qIdx);
+      });
+    });
+
+    let queueInversions = 0;
+    for (let i = 0; i < placedSeq.length; i++) {
+      for (let j = i + 1; j < placedSeq.length; j++) {
+        if (placedSeq[i] > placedSeq[j]) queueInversions++;
+      }
+    }
+
+    return { totalLengthMm, stripCount, totalScrapMm, queueInversions };
+  };
+
+  const isBetterScore = (cand: CandidateScore, best: CandidateScore): boolean => {
+    if (cand.totalLengthMm !== best.totalLengthMm) return cand.totalLengthMm < best.totalLengthMm;
+    if (cand.stripCount !== best.stripCount) return cand.stripCount < best.stripCount;
+    if (cand.totalScrapMm !== best.totalScrapMm) return cand.totalScrapMm < best.totalScrapMm;
+    return cand.queueInversions < best.queueInversions;
+  };
+
+  const buildBestFitShelfOrder = (sourceTasks: FabricCutTaskItem[]): FabricCutTaskItem[] => {
+    const sorted = [...sourceTasks].sort((a, b) => {
+      if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
+      const da = getEffectivePieceDims(a);
+      const db = getEffectivePieceDims(b);
+      if (db.h !== da.h) return db.h - da.h;
+      return db.w - da.w;
+    });
+
+    const shelves: Array<{
+      maxH: number;
+      minH: number;
+      usedW: number;
+      tasks: FabricCutTaskItem[];
+    }> = [];
+
+    for (const task of sorted) {
+      const { w, h } = getEffectivePieceDims(task);
+      let bestShelfIdx = -1;
+      let bestShelfPenalty = Number.POSITIVE_INFINITY;
+
+      for (let sIdx = 0; sIdx < shelves.length; sIdx++) {
+        const sh = shelves[sIdx];
+        const neededW = sh.tasks.length > 0 ? w + 10 : w;
+        const remainingAfter = usableWidth - (sh.usedW + neededW);
+        if (remainingAfter < 0) continue;
+
+        const nextMaxH = Math.max(sh.maxH, h);
+        const nextMinH = Math.min(sh.minH, h);
+        if (nextMaxH - nextMinH > maxHeightDifferenceMm) continue;
+
+        // Мінімізуємо порожній хвіст і штрафуємо утворення неділового брухту
+        const scrapPenalty =
+          remainingAfter >= 20 && remainingAfter < minRemnantWidthMm ? 5000 : 0;
+        const heightGrowPenalty = Math.max(0, h - sh.maxH) * 10;
+        const penalty = scrapPenalty + heightGrowPenalty + remainingAfter;
+
+        if (penalty < bestShelfPenalty) {
+          bestShelfPenalty = penalty;
+          bestShelfIdx = sIdx;
+        }
+      }
+
+      if (bestShelfIdx !== -1) {
+        const target = shelves[bestShelfIdx];
+        target.usedW += target.tasks.length > 0 ? w + 10 : w;
+        target.maxH = Math.max(target.maxH, h);
+        target.minH = Math.min(target.minH, h);
+        target.tasks.push(task);
+      } else {
+        shelves.push({ maxH: h, minH: h, usedW: w, tasks: [task] });
+      }
+    }
+
+    // Упорядковуємо полиці за найменшим індексом у черзі диспетчера, щоб зберегти ритм видачі
+    shelves.sort((a, b) => {
+      const aUrg = a.tasks.some((t) => t.isUrgent);
+      const bUrg = b.tasks.some((t) => t.isUrgent);
+      if (aUrg !== bUrg) return aUrg ? -1 : 1;
+      const minA = Math.min(...a.tasks.map((t) => queueIndexMap.get(t.id) ?? 9999));
+      const minB = Math.min(...b.tasks.map((t) => queueIndexMap.get(t.id) ?? 9999));
+      return minA - minB;
+    });
+
+    return shelves.flatMap((sh) => sh.tasks);
+  };
+
+  const evaluateOrdering = (orderedUncut: FabricCutTaskItem[]) => {
+    const taskOverrideById = new Map<string, FabricCutTaskItem>();
+    orderedUncut.forEach((t) => taskOverrideById.set(t.id, t));
+
+    const updatedAllTasks = allTasks.map((t) => taskOverrideById.get(t.id) || t);
+    const frozenActive = activeTasks.filter((t) => frozenTaskIds.has(t.id));
+    const candidateStrips = calculateStripLayout({
+      ...options,
+      activeTasks: [...frozenActive, ...orderedUncut],
+      allTasks: updatedAllTasks,
+      lockedStrips: frozenLockedStrips,
+      strictQueueOrder: false,
+    });
+    return {
+      strips: candidateStrips,
+      score: scoreStrips(candidateStrips),
+      tasksUsed: orderedUncut,
+    };
+  };
+
+  let bestCandidate: {
+    strips: CutStrip[];
+    score: CandidateScore;
+    tasksUsed: FabricCutTaskItem[];
+    isBaseline: boolean;
+  } = {
+    strips: baselineStrips,
+    score: scoreStrips(baselineStrips),
+    tasksUsed: uncutTasks,
+    isBaseline: true,
+  };
+
+  const consider = (orderedUncut: FabricCutTaskItem[]) => {
+    const res = evaluateOrdering(orderedUncut);
+    if (isBetterScore(res.score, bestCandidate.score)) {
+      bestCandidate = { ...res, isBaseline: false };
+    }
+  };
+
+  // Кандидат 2: Заповнення вільних кишень у порядку черги диспетчера
+  consider(uncutTasks);
+
+  // Кандидат 3: Висота DESC → Ширина DESC (термінові першими)
+  consider(
+    [...uncutTasks].sort((a, b) => {
+      if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
+      const da = getEffectivePieceDims(a);
+      const db = getEffectivePieceDims(b);
+      if (db.h !== da.h) return db.h - da.h;
+      return db.w - da.w;
+    })
+  );
+
+  // Кандидат 4: Ширина DESC → Висота DESC (термінові першими)
+  consider(
+    [...uncutTasks].sort((a, b) => {
+      if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
+      const da = getEffectivePieceDims(a);
+      const db = getEffectivePieceDims(b);
+      if (db.w !== da.w) return db.w - da.w;
+      return db.h - da.h;
+    })
+  );
+
+  // Кандидат 5: Best-Fit полиці по ширині з урахуванням maxHeightDifferenceMm та межі брухту
+  consider(buildBestFitShelfOrder(uncutTasks));
+
+  // Кандидат 6: Оптимізація з поворотом 90° ВИКЛЮЧНО для деталей, де allowRotation === true
+  const hasRotatable = uncutTasks.some((t) => Boolean(t.allowRotation));
+  if (hasRotatable) {
+    const medianH = (() => {
+      const hs = uncutTasks
+        .map((t) => getEffectivePieceDims(t).h)
+        .sort((a, b) => a - b);
+      return hs[Math.floor(hs.length / 2)] || 0;
+    })();
+
+    const rotatedCopy = uncutTasks.map((t) => {
+      if (!t.allowRotation) return t;
+      const curH = t.isRotated90 ? t.cutWidthMm : t.cutHeightMm;
+      const altW = t.isRotated90 ? t.cutWidthMm : t.cutHeightMm;
+      const altH = t.isRotated90 ? t.cutHeightMm : t.cutWidthMm;
+      if (altW > usableWidth) return t;
+
+      const reducesHeight = altH < curH;
+      const closerToSiblings =
+        medianH > 0 &&
+        Math.abs(altH - medianH) <= maxHeightDifferenceMm &&
+        Math.abs(curH - medianH) > maxHeightDifferenceMm;
+
+      if (reducesHeight || closerToSiblings) {
+        return { ...t, isRotated90: !t.isRotated90 };
+      }
+      return t;
+    });
+
+    consider(rotatedCopy);
+    consider(
+      [...rotatedCopy].sort((a, b) => {
+        if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
+        const da = getEffectivePieceDims(a);
+        const db = getEffectivePieceDims(b);
+        if (db.h !== da.h) return db.h - da.h;
+        return db.w - da.w;
+      })
+    );
+    consider(buildBestFitShelfOrder(rotatedCopy));
+  }
+
+  const rotatedTaskIds: Record<string, boolean> = {};
+  if (!bestCandidate.isBaseline) {
+    bestCandidate.tasksUsed.forEach((t) => {
+      if (!t.allowRotation) return;
+      const orig = originalRotationMap.get(t.id) ?? false;
+      if (Boolean(t.isRotated90) !== orig) {
+        rotatedTaskIds[t.id] = Boolean(t.isRotated90);
+      }
+    });
+  }
+
+  const optimizedLengthMm = bestCandidate.score.totalLengthMm;
+  const savedMm = Math.max(0, baselineLengthMm - optimizedLengthMm);
+
+  return {
+    strips: bestCandidate.strips,
+    rotatedTaskIds,
+    baselineLengthMm,
+    optimizedLengthMm,
+    savedMm,
+    baselineStripCount: baselineStrips.length,
+    optimizedStripCount: bestCandidate.strips.length,
+    changed: !bestCandidate.isBaseline,
+  };
 }
