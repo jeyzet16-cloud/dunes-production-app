@@ -81,8 +81,8 @@ export const BatchAllocationModal: React.FC<BatchAllocationModalProps> = ({
 
   const prodWhName =
     getTechnologySettings().productionWarehouse ||
-    localStorage.getItem('dunes_production_warehouse') ||
-    warehouses.find((w) => w.toLowerCase().includes('цех') || w.toLowerCase().includes('виробн')) || 'Цех';
+    warehouses.find((w) => w.toLowerCase().includes('цех') || w.toLowerCase().includes('виробн')) ||
+    'Цех';
 
   const loadStockAndWarehouses = async () => {
     setIsCheckingStock(true);

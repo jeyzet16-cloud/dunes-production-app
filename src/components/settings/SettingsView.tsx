@@ -42,9 +42,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsSaving(true);
     try {
       await saveTechnologySettingsToBas(settings);
-      if (settings.productionWarehouse) {
-        localStorage.setItem('dunes_production_warehouse', settings.productionWarehouse);
-      }
       setIsDirty(false);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);

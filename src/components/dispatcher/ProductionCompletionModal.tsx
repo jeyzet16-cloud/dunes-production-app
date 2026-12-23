@@ -2,7 +2,11 @@ import React, { useState, useMemo } from 'react';
 import type { ProductionOrder, ProductionRoute } from '../../types/domain';
 import { api } from '../../api/client';
 import { getTechnologySettings, getCachedCatalogItems } from '../../utils/fabricParser';
-import { resolveProductRoute, isRouteStepCompletedForOrder } from '../../utils/routeEngine';
+import {
+  resolveProductRoute,
+  isRouteStepCompletedForOrder,
+  formatOrderStatusLabel,
+} from '../../utils/routeEngine';
 import { getPrimaryOrderNumber, matchesOrderSearch } from '../../utils/orderNumberHelper';
 
 interface ProductionCompletionModalProps {
@@ -61,7 +65,7 @@ export const ProductionCompletionModal: React.FC<ProductionCompletionModalProps>
         isDone: allStepsDone,
         statusLabel: allStepsDone
           ? `✓ Усі етапи виконано (100%)`
-          : `⏳ Етап: ${firstPendingStep?.statusName || firstPendingStep?.name || ord.status}`,
+          : `⏳ Етап: ${firstPendingStep?.statusName || firstPendingStep?.name || formatOrderStatusLabel(ord.status)}`,
       };
     }
 
@@ -75,7 +79,7 @@ export const ProductionCompletionModal: React.FC<ProductionCompletionModalProps>
       route: null,
       routeName: ord.isRepair ? 'Маршрут Ремонту' : 'Загальний регламент',
       isDone,
-      statusLabel: isDone ? '✓ Виконано (100%)' : ord.status || 'В процесі',
+      statusLabel: isDone ? '✓ Виконано (100%)' : formatOrderStatusLabel(ord.status) || 'В процесі',
     };
   };
 
@@ -199,7 +203,7 @@ export const ProductionCompletionModal: React.FC<ProductionCompletionModalProps>
                             : 'bg-amber-950 text-amber-300 border border-amber-800'
                         }`}
                       >
-                        {isOrder100Percent ? 'Готово до випуску' : ord.status}
+                        {isOrder100Percent ? 'Готово до випуску' : formatOrderStatusLabel(ord.status)}
                       </span>
                     </div>
 

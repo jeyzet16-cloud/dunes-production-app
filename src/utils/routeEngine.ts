@@ -26,6 +26,24 @@ export {
   type EnrichedConsumedMaterialItem,
 } from './stationHandoffService';
 
+const RAW_STAGE_LABELS: Record<string, string> = {
+  cutting_fabric: 'В роботі: Розкрій тканини',
+  cutting_profile: 'В роботі: Порізка профілю',
+  alignment: 'В роботі: Проміжний етап',
+  assembly: 'В роботі: Збірка',
+  qa: 'В роботі: Контроль якості',
+  packing: 'В роботі: Пакування',
+  packaging: 'В роботі: Пакування',
+  repair_disassembly: 'В роботі: Розбірка ремонту',
+};
+
+export function formatOrderStatusLabel(status?: string): string {
+  const clean = (status || '').trim();
+  if (!clean) return 'В роботі';
+  const mapped = RAW_STAGE_LABELS[clean.toLowerCase()];
+  return mapped || clean;
+}
+
 export interface RepairDisassemblyRoutingChoice {
   needsClientTrim: boolean;
   needsRollCut2D: boolean;
@@ -501,46 +519,62 @@ export function resolveNextStepStatusAfter(
   const settings = customSettings || getTechnologySettings();
   const repairInfo = analyzeRepairOrder(order, settings);
   const routes = resolveOrderRoutes(order, settings);
-  const route = routes[0];
+
+  if (routes.length === 0) {
+    return { nextStatusName: 'Виконано', isFinal: true };
+  }
+
+  const findStepIndexInRoute = (r: ProductionRoute): number => {
+    const ordered = [...(r.steps || [])].sort((a, b) => a.stepNumber - b.stepNumber);
+    let idx = ordered.findIndex((s) => s.id === completedStepOrTableId);
+    if (idx === -1) {
+      idx = ordered.findIndex(
+        (s) =>
+          isStepAssignedToTable(s, completedStepOrTableId) &&
+          !isRouteStepCompletedForOrder(order, r, s, settings)
+      );
+    }
+    if (idx === -1) {
+      idx = ordered.findIndex((s) => isStepAssignedToTable(s, completedStepOrTableId));
+    }
+    if (idx === -1) {
+      idx = ordered.findIndex((s) => {
+        const effType = resolveStepEffectiveType(s, settings);
+        if (completedStepOrTableId === 'disassembly') {
+          return effType === 'repair_disassembly' || Boolean(s.acceptsRepairDisassembly);
+        }
+        if (completedStepOrTableId === 'cutting_2d') {
+          return effType === 'material_consuming';
+        }
+        if (completedStepOrTableId === 'intermediate_trim') {
+          return effType === 'labor_only' || Boolean(s.isIntermediateClientTrim);
+        }
+        if (completedStepOrTableId === 'profile_1d' || completedStepOrTableId === 'roll_1d') {
+          return effType === completedStepOrTableId || effType === 'profile_1d' || effType === 'roll_1d';
+        }
+        return effType === completedStepOrTableId;
+      });
+    }
+    return idx;
+  };
+
+  let route = routes[0];
+  let currentIdx = -1;
+  for (const r of routes) {
+    if (!r.steps || r.steps.length === 0) continue;
+    const candidateIdx = findStepIndexInRoute(r);
+    if (candidateIdx >= 0) {
+      route = r;
+      currentIdx = candidateIdx;
+      break;
+    }
+  }
 
   if (!route || !route.steps || route.steps.length === 0) {
     return { nextStatusName: 'Виконано', isFinal: true };
   }
 
   const steps = [...route.steps].sort((a, b) => a.stepNumber - b.stepNumber);
-
-  let currentIdx = steps.findIndex((s) => s.id === completedStepOrTableId);
-
-  if (currentIdx === -1) {
-    currentIdx = steps.findIndex(
-      (s) =>
-        isStepAssignedToTable(s, completedStepOrTableId) &&
-        !isRouteStepCompletedForOrder(order, route, s, settings)
-    );
-  }
-  if (currentIdx === -1) {
-    currentIdx = steps.findIndex((s) => isStepAssignedToTable(s, completedStepOrTableId));
-  }
-
-  if (currentIdx === -1) {
-    currentIdx = steps.findIndex((s) => {
-      const effType = resolveStepEffectiveType(s, settings);
-      if (completedStepOrTableId === 'disassembly') {
-        return effType === 'repair_disassembly' || Boolean(s.acceptsRepairDisassembly);
-      }
-      if (completedStepOrTableId === 'cutting_2d') {
-        return effType === 'material_consuming';
-      }
-      if (completedStepOrTableId === 'intermediate_trim') {
-        return effType === 'labor_only' || Boolean(s.isIntermediateClientTrim);
-      }
-      if (completedStepOrTableId === 'profile_1d' || completedStepOrTableId === 'roll_1d') {
-        return effType === completedStepOrTableId || effType === 'profile_1d' || effType === 'roll_1d';
-      }
-      return effType === completedStepOrTableId;
-    });
-  }
-
   const currentStep = currentIdx >= 0 ? steps[currentIdx] : steps[0];
   const currentEffType = resolveStepEffectiveType(currentStep, settings);
 
@@ -564,35 +598,52 @@ export function resolveNextStepStatusAfter(
   };
 
   const completedStepIds = new Set<string>(nextCompletedIds);
-  steps.forEach((s) => {
-    if (s.id === currentStep.id) return;
-    if (repairInfo.isRepair) {
-      const sType = resolveStepEffectiveType(s, settings);
-      if (sType === 'material_consuming' && !repairInfo.requiresFabricRollCut) {
-        completedStepIds.add(s.id);
-        return;
-      }
-      if (
-        (sType === 'labor_only' || s.isIntermediateClientTrim) &&
-        !repairInfo.isClientMaterialTrimOnly &&
-        repairInfo.profileActionAfterRevision !== 'client_trim'
-      ) {
-        completedStepIds.add(s.id);
-        return;
-      }
-      if (sType === 'profile_1d' && repairInfo.profileActionAfterRevision !== 'replace_stock') {
-        completedStepIds.add(s.id);
-        return;
-      }
-    }
-    if (isRouteStepCompletedForOrder(simulatedOrder, route, s, settings)) {
-      completedStepIds.add(s.id);
-    }
-  });
+  const allRemainingEntries: Array<{ route: ProductionRoute; step: RouteStepConfig }> = [];
+  const readyNextEntries: Array<{ route: ProductionRoute; step: RouteStepConfig }> = [];
 
-  const remainingSteps = steps.filter((s) => !completedStepIds.has(s.id));
+  for (const r of routes) {
+    const rSteps = [...(r.steps || [])].sort((a, b) => a.stepNumber - b.stepNumber);
+    rSteps.forEach((s) => {
+      if (s.id === currentStep.id) return;
+      if (repairInfo.isRepair && r.id === route.id) {
+        const sType = resolveStepEffectiveType(s, settings);
+        if (sType === 'material_consuming' && !repairInfo.requiresFabricRollCut) {
+          completedStepIds.add(s.id);
+          return;
+        }
+        if (
+          (sType === 'labor_only' || s.isIntermediateClientTrim) &&
+          !repairInfo.isClientMaterialTrimOnly &&
+          repairInfo.profileActionAfterRevision !== 'client_trim'
+        ) {
+          completedStepIds.add(s.id);
+          return;
+        }
+        if (sType === 'profile_1d' && repairInfo.profileActionAfterRevision !== 'replace_stock') {
+          completedStepIds.add(s.id);
+          return;
+        }
+      }
+      if (isRouteStepCompletedForOrder(simulatedOrder, r, s, settings)) {
+        completedStepIds.add(s.id);
+      }
+    });
 
-  if (remainingSteps.length === 0) {
+    const rRemaining = rSteps.filter((s) => !completedStepIds.has(s.id));
+    rRemaining.forEach((s) => {
+      allRemainingEntries.push({ route: r, step: s });
+      const depsMet =
+        s.isParallel ||
+        !s.dependsOnStepIds ||
+        s.dependsOnStepIds.length === 0 ||
+        s.dependsOnStepIds.every((depId) => completedStepIds.has(depId));
+      if (depsMet) {
+        readyNextEntries.push({ route: r, step: s });
+      }
+    });
+  }
+
+  if (allRemainingEntries.length === 0) {
     const finalStep = steps[steps.length - 1] || currentStep;
     const doneTitle = finalStep.statusName || finalStep.name;
     return {
@@ -603,14 +654,10 @@ export function resolveNextStepStatusAfter(
     };
   }
 
-  const readyNextSteps = remainingSteps.filter((s) => {
-    if (s.isParallel || !s.dependsOnStepIds || s.dependsOnStepIds.length === 0) {
-      return true;
-    }
-    return s.dependsOnStepIds.every((depId) => completedStepIds.has(depId));
-  });
-
-  const activeTargetSteps = readyNextSteps.length > 0 ? readyNextSteps : [remainingSteps[0]];
+  const activeTargetSteps =
+    readyNextEntries.length > 0
+      ? readyNextEntries.map((e) => e.step)
+      : [allRemainingEntries[0].step];
   const nextTitles = Array.from(
     new Set(activeTargetSteps.map((s) => (s.statusName || s.name).trim()).filter(Boolean))
   );

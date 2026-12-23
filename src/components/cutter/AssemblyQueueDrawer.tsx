@@ -56,6 +56,7 @@ function groupOrderTasksByCurtain(ord: EnrichedDrawerOrder): GroupedCurtainUnit[
     {
       prodId: string;
       unitIdx: number;
+      curtainNumberOverride?: number;
       title: string;
       variantText: string;
       tasks: (FabricCutTaskItem & { variant?: string })[];
@@ -80,23 +81,77 @@ function groupOrderTasksByCurtain(ord: EnrichedDrawerOrder): GroupedCurtainUnit[
   ord.tableTasks.forEach((task, fallbackIdx) => {
     let matchedKey: string | null = null;
 
-    const match1d = task.id.match(/-1d-([^-]+)-\d+-(\d+)$/);
-    const matchSt = task.id.match(/-st-[^-]+-([^-]+)-(\d+)$/);
-    const matchRecut = task.id.match(/^recut-.+-([^-]+)-(\d+)-\d+-\d+$/);
+    if (task.curtainKey) {
+      if (!unitsMap.has(task.curtainKey)) {
+        unitsMap.set(task.curtainKey, {
+          prodId: task.productId || 'item',
+          unitIdx: fallbackIdx,
+          curtainNumberOverride: task.curtainNumber,
+          title: task.productName,
+          variantText: task.variant || '',
+          tasks: [],
+        });
+      }
+      matchedKey = task.curtainKey;
+    }
 
-    if (match1d) {
-      matchedKey = `${match1d[1]}__${match1d[2]}`;
-    } else if (matchSt) {
-      matchedKey = `${matchSt[1]}__${matchSt[2]}`;
-    } else if (matchRecut) {
-      matchedKey = `${matchRecut[1]}__${matchRecut[2]}`;
-    } else if (task.id.startsWith(`${ord.id}-`)) {
-      const rest = task.id.slice(ord.id.length + 1);
-      const lastDash = rest.lastIndexOf('-');
-      if (lastDash > 0) {
-        const pid = rest.slice(0, lastDash);
-        const uIdx = rest.slice(lastDash + 1);
-        matchedKey = `${pid}__${uIdx}`;
+    if (!matchedKey) {
+      // Очищаємо суфікси багатотканинних слотів і перекроїв: __slot1, -r0, -s2
+      const cleanedId = task.id
+        .replace(/__slot\d+/gi, '')
+        .replace(/-r\d+$/i, '')
+        .replace(/-s\d+$/i, '');
+
+      for (const prod of ord.products || []) {
+        const pid = String(prod.id || '');
+        if (!pid) continue;
+        const escapedPid = pid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const m1d = cleanedId.match(new RegExp(`-1d-${escapedPid}-\\d+-(\\d+)$`));
+        if (m1d) {
+          matchedKey = `${pid}__${m1d[1]}`;
+          break;
+        }
+        const mSt = cleanedId.match(new RegExp(`-st-.+-${escapedPid}-(\\d+)$`));
+        if (mSt) {
+          matchedKey = `${pid}__${mSt[1]}`;
+          break;
+        }
+      }
+
+      if (!matchedKey) {
+        const match1d = cleanedId.match(/-1d-([^-]+)-\d+-(\d+)$/);
+        const matchSt = cleanedId.match(/-st-.+-([^-]+)-(\d+)$/);
+        const matchRecut = cleanedId.match(/^recut-.+-([^-]+)-(\d+)-\d+-\d+$/);
+
+        if (match1d) {
+          matchedKey = `${match1d[1]}__${match1d[2]}`;
+        } else if (matchSt) {
+          matchedKey = `${matchSt[1]}__${matchSt[2]}`;
+        } else if (matchRecut) {
+          matchedKey = `${matchRecut[1]}__${matchRecut[2]}`;
+        } else if (cleanedId.startsWith(`${ord.id}-`)) {
+          const rest = cleanedId.slice(ord.id.length + 1);
+          // Шукаємо точний збіг із префіксом prod.id
+          for (const prod of ord.products || []) {
+            const pid = String(prod.id || '');
+            if (pid && rest.startsWith(`${pid}-`)) {
+              const afterPid = rest.slice(pid.length + 1);
+              const uMatch = afterPid.match(/^(\d+)/);
+              if (uMatch) {
+                matchedKey = `${pid}__${uMatch[1]}`;
+                break;
+              }
+            }
+          }
+          if (!matchedKey) {
+            const lastDash = rest.lastIndexOf('-');
+            if (lastDash > 0) {
+              const pid = rest.slice(0, lastDash);
+              const uIdx = rest.slice(lastDash + 1);
+              matchedKey = `${pid}__${uIdx}`;
+            }
+          }
+        }
       }
     }
 
@@ -106,6 +161,7 @@ function groupOrderTasksByCurtain(ord: EnrichedDrawerOrder): GroupedCurtainUnit[
         unitsMap.set(fallbackKey, {
           prodId: 'item',
           unitIdx: fallbackIdx,
+          curtainNumberOverride: task.curtainNumber,
           title: task.productName,
           variantText: task.variant || '',
           tasks: [],
@@ -116,6 +172,9 @@ function groupOrderTasksByCurtain(ord: EnrichedDrawerOrder): GroupedCurtainUnit[
 
     const bucket = unitsMap.get(matchedKey)!;
     bucket.tasks.push(task);
+    if (task.curtainNumber && !bucket.curtainNumberOverride) {
+      bucket.curtainNumberOverride = task.curtainNumber;
+    }
     if (!bucket.variantText && task.variant) {
       bucket.variantText = task.variant;
     }
@@ -130,7 +189,7 @@ function groupOrderTasksByCurtain(ord: EnrichedDrawerOrder): GroupedCurtainUnit[
     const doneCount = group.tasks.filter((t) => t.isCut).length;
     result.push({
       unitKey: key,
-      curtainNumber: counter,
+      curtainNumber: group.curtainNumberOverride || counter,
       title: group.title,
       variantText: group.variantText,
       tasks: group.tasks,
@@ -226,16 +285,13 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
   tableId,
 }) => {
   const focusUnitRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { layout, updateLiveLayout } = useWorkstationUILayout(tableId);
 
   const sortedOrders = useMemo(() => {
-    return [...tableOrders].sort((a, b) => {
-      const aUrgent = Boolean(a.isUrgent || a.urgentRequest?.status === 'approved');
-      const bUrgent = Boolean(b.isUrgent || b.urgentRequest?.status === 'approved');
-      if (aUrgent && !bUrgent) return -1;
-      if (!aUrgent && bUrgent) return 1;
-      return (a.tableQueueRank || 0) - (b.tableQueueRank || 0);
-    });
+    return [...tableOrders].sort(
+      (a, b) => (a.tableQueueRank || 0) - (b.tableQueueRank || 0)
+    );
   }, [tableOrders]);
 
   const { freshCutId, currentNextId } = useMemo(
@@ -244,31 +300,35 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
   );
 
   useEffect(() => {
-    if (focusUnitRef.current && layout.queueStripPosition !== 'collapsed') {
+    if (recentlyCutTaskId && focusUnitRef.current && layout.queueStripPosition !== 'collapsed') {
       focusUnitRef.current.scrollIntoView({
         behavior: 'smooth',
         inline: 'center',
         block: 'nearest',
       });
     }
-  }, [freshCutId, currentNextId, layout.queueStripPosition]);
+  }, [recentlyCutTaskId, layout.queueStripPosition]);
 
   if (sortedOrders.length === 0) return null;
   if ((layout.hiddenSections || []).includes('queue_strip')) return null;
 
   const isCollapsed = layout.queueStripPosition === 'collapsed';
-  const cardWidthPx = layout.queueCardWidthPx || 215;
+  const cardWidthPx = Math.max(layout.queueCardWidthPx || 260, 220);
   const flowDir = layout.queueFlowDirection || 'left_to_right';
   const isVerticalStack = flowDir === 'bottom_to_top' || flowDir === 'top_to_bottom';
 
   const orderedForDisplay =
     flowDir === 'bottom_to_top' ? [...sortedOrders].reverse() : sortedOrders;
 
+  const scrollStripBy = (delta: number) => {
+    scrollContainerRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
   return (
-    <div className="bg-slate-900/95 border border-sky-500/40 rounded-2xl p-2 shadow-lg select-none">
-      {/* Компактна однорядкова шапка блоку черги (кожен елемент можна рухати й налаштовувати окремо) */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 px-1">
-        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+    <div className="bg-slate-900/95 border border-sky-500/40 rounded-2xl p-2.5 shadow-lg select-none">
+      {/* Компактна шапка блоку черги */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="flex items-center gap-2 flex-wrap min-w-0">
           <button
             type="button"
             data-ui-key="queue_btn_collapse"
@@ -277,14 +337,14 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
                 queueStripPosition: isCollapsed ? 'top' : 'collapsed',
               })
             }
-            className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-300 text-[10px] font-mono font-bold cursor-pointer shrink-0"
+            className="min-h-[42px] px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-300 text-xs sm:text-sm font-mono font-bold cursor-pointer shrink-0"
           >
             {isCollapsed ? '▶ Розгорнути' : '▼ Згорнути'}
           </button>
 
           <span
             data-ui-key="queue_title_label"
-            className="text-[11px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1 truncate"
+            className="text-xs sm:text-sm font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5 truncate"
           >
             <span>📏</span>
             <span className="truncate">{workstationTitle}</span>
@@ -292,17 +352,38 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
 
           <span
             data-ui-key="queue_count_badge"
-            className="px-1.5 py-0.2 rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-300 font-mono shrink-0"
+            className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono shrink-0"
           >
             ЗК: <b className="text-white">{sortedOrders.length}</b>
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          {!isCollapsed && flowDir === 'left_to_right' && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => scrollStripBy(-Math.max(cardWidthPx + 40, 320))}
+                className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-sky-300 text-base font-black flex items-center justify-center cursor-pointer"
+                title="Прокрутити вліво"
+              >
+                ◀
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollStripBy(Math.max(cardWidthPx + 40, 320))}
+                className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-sky-300 text-base font-black flex items-center justify-center cursor-pointer"
+                title="Прокрутити вправо"
+              >
+                ▶
+              </button>
+            </div>
+          )}
+
           {!isCollapsed && (
             <div
               data-ui-key="queue_flow_group"
-              className="flex items-center gap-0.5 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px] font-mono"
+              className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-mono"
             >
               {(
                 [
@@ -318,10 +399,10 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
                   data-ui-key={`queue_flow_${opt.id}`}
                   title={opt.title}
                   onClick={() => updateLiveLayout({ queueFlowDirection: opt.id })}
-                  className={`px-1.5 py-0.5 rounded font-bold cursor-pointer transition-colors ${
+                  className={`min-h-[38px] px-2.5 py-1 rounded-lg font-bold cursor-pointer transition-colors whitespace-nowrap ${
                     flowDir === opt.id
                       ? 'bg-sky-600 text-white shadow'
-                      : 'text-slate-400 hover:text-white'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   {opt.label}
@@ -334,7 +415,7 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
             type="button"
             data-ui-key="queue_btn_open_drawer"
             onClick={onOpenDrawer}
-            className="px-2.5 py-1 rounded-xl bg-sky-600/20 hover:bg-sky-600/40 border border-sky-400/60 text-sky-200 text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 shrink-0"
+            className="min-h-[42px] px-3.5 py-1.5 rounded-xl bg-sky-600/25 hover:bg-sky-600/45 border border-sky-400/70 text-sky-200 text-xs sm:text-sm font-black transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
           >
             <span>📌</span>
             <span>{layout.drawerPosition === 'left' ? 'Ліва стопка' : 'Права стопка'}</span>
@@ -344,9 +425,10 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
 
       {!isCollapsed && (
         <div
-          className={`mt-1.5 gap-2 pb-1 ${
+          ref={scrollContainerRef}
+          className={`mt-2 gap-2.5 pb-1.5 ${
             flowDir === 'left_to_right'
-              ? 'flex items-stretch overflow-x-auto'
+              ? 'flex items-stretch overflow-x-auto touch-pan-x'
               : flowDir === 'wrap'
               ? 'flex flex-wrap items-stretch'
               : 'flex flex-col overflow-y-auto max-h-[68vh]'
@@ -370,7 +452,7 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
                 <div
                   className={`${
                     isVerticalStack ? 'w-full' : 'shrink-0'
-                  } p-2 rounded-xl border flex flex-col justify-between gap-1.5 transition-all ${
+                  } p-2.5 rounded-xl border flex flex-col justify-between gap-2 transition-all ${
                     isUrgent
                       ? 'bg-red-950/30 border-red-500/80'
                       : isAllDone
@@ -378,10 +460,10 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
                       : 'bg-slate-950/90 border-slate-800'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-1">
-                    <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-1.5">
+                    <div className="flex items-center gap-2">
                       <span
-                        className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-black ${
+                        className={`px-2 py-0.5 rounded-md text-xs font-mono font-black ${
                           isFirstOrder
                             ? 'bg-emerald-500 text-slate-950'
                             : 'bg-slate-800 text-amber-300 border border-slate-700'
@@ -389,21 +471,21 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
                       >
                         Місце #{ord.tableQueueRank}
                       </span>
-                      <span className="font-mono font-black text-xs text-white">
+                      <span className="font-mono font-black text-xs sm:text-sm text-white">
                         ЗК #{getPrimaryOrderNumber(ord)}
                       </span>
                       {getSecondaryBasNumber(ord) && (
-                        <span className="text-[10px] font-mono text-slate-400">
+                        <span className="text-xs font-mono text-slate-400">
                           [{getSecondaryBasNumber(ord)}]
                         </span>
                       )}
-                      <span className="text-[10px] text-slate-400">
+                      <span className="text-xs text-slate-300">
                         ({ord.customerName || 'Покупець'})
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 text-[10px]">
-                      <span className="text-slate-400 font-mono">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="text-slate-300 font-mono">
                         {isFirstOrder
                           ? flowDir === 'bottom_to_top'
                             ? '🟢 Внизу №1'
@@ -411,12 +493,12 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
                           : `👉 За #${ord.tablePrevOrderNumber}`}
                       </span>
                       <span
-                        className={`px-1.5 py-0.2 rounded font-mono font-black border ${
+                        className={`px-2 py-0.5 rounded-md font-mono font-black border ${
                           isAllDone
                             ? 'bg-emerald-950 text-emerald-300 border-emerald-600'
                             : doneTasks > 0
                             ? 'bg-sky-950 text-sky-300 border-sky-600'
-                            : 'bg-slate-900 text-slate-400 border-slate-700'
+                            : 'bg-slate-900 text-slate-300 border-slate-700'
                         }`}
                       >
                         Штор: {curtainUnits.filter((u) => u.isAllDone).length}/
@@ -426,7 +508,7 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
                   </div>
 
                   <div
-                    className={`gap-1.5 ${
+                    className={`gap-2 ${
                       isVerticalStack
                         ? 'grid grid-cols-1 sm:grid-cols-2'
                         : flowDir === 'wrap'
@@ -447,22 +529,22 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
                           style={{
                             width: isVerticalStack ? '100%' : `${cardWidthPx}px`,
                           }}
-                          className={`shrink-0 p-1.5 rounded-lg border transition-all cursor-pointer flex flex-col justify-between gap-1 ${
+                          className={`shrink-0 p-2 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
                             hasFreshCut
                               ? 'bg-amber-950/90 border-2 border-amber-400 text-amber-100 shadow-md'
                               : hasCurrentNext
                               ? 'bg-sky-950/90 border-2 border-sky-400 text-sky-100 shadow-md'
                               : unit.isAllDone
                               ? 'bg-emerald-950/35 border-emerald-700/70 text-slate-200'
-                              : 'bg-slate-900/95 border-slate-800 text-slate-300'
+                              : 'bg-slate-900/95 border-slate-800 text-slate-200'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-1 border-b border-white/10 pb-0.5">
-                            <span className="font-mono font-black text-[10px] text-white truncate">
+                          <div className="flex items-center justify-between gap-1.5 border-b border-white/10 pb-1">
+                            <span className="font-mono font-black text-xs text-white truncate">
                               Штора #{unit.curtainNumber}: {unit.title}
                             </span>
                             <span
-                              className={`px-1 py-0.1 rounded font-mono font-black text-[9px] shrink-0 ${
+                              className={`px-1.5 py-0.5 rounded font-mono font-black text-xs shrink-0 ${
                                 unit.isAllDone
                                   ? 'bg-emerald-500 text-slate-950'
                                   : 'bg-slate-800 text-amber-300'
@@ -474,14 +556,14 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
 
                           {unit.variantText && (
                             <div
-                              className="text-[9px] font-mono text-sky-300 truncate leading-tight"
+                              className="text-xs font-mono text-sky-300 truncate leading-snug"
                               title={unit.variantText}
                             >
                               {unit.variantText}
                             </div>
                           )}
 
-                          <div className="space-y-0.5 pt-0.5">
+                          <div className="space-y-1 pt-0.5">
                             {unit.tasks.map((task) => {
                               const isTaskFresh = task.id === freshCutId;
                               const isTaskNext = task.id === currentNextId;
@@ -491,14 +573,14 @@ export const ProductionQueueStrip: React.FC<ProductionQueueStripProps> = ({
                               return (
                                 <div
                                   key={task.id}
-                                  className={`px-1.5 py-0.5 rounded flex items-center justify-between gap-1 font-mono text-[9px] ${
+                                  className={`px-2 py-1 rounded-lg flex items-center justify-between gap-1.5 font-mono text-xs ${
                                     isTaskFresh
                                       ? 'bg-amber-400 text-slate-950 font-black'
                                       : isTaskNext
                                       ? 'bg-sky-400 text-slate-950 font-black'
                                       : task.isCut
                                       ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-700/60'
-                                      : 'bg-slate-950 text-slate-300'
+                                      : 'bg-slate-950 text-slate-200'
                                   }`}
                                 >
                                   <span className="truncate">
@@ -595,14 +677,16 @@ export const AssemblyQueueDrawer: React.FC<AssemblyQueueDrawerProps> = ({
   };
 
   const sortedDrawerOrders = useMemo(() => {
-    return [...tableOrders].sort((a: any, b: any) => {
-      const aUrgent = Boolean(a.isUrgent || a.urgentRequest?.status === 'approved');
-      const bUrgent = Boolean(b.isUrgent || b.urgentRequest?.status === 'approved');
-      if (aUrgent && !bUrgent) return -1;
-      if (!aUrgent && bUrgent) return 1;
-      return (a.tableQueueRank || 0) - (b.tableQueueRank || 0);
-    });
+    return [...tableOrders].sort(
+      (a, b) => (a.tableQueueRank || 0) - (b.tableQueueRank || 0)
+    );
   }, [tableOrders]);
+
+  const displayedDrawerOrders = useMemo(() => {
+    return stackDirection === 'bottom_up'
+      ? [...sortedDrawerOrders].reverse()
+      : sortedDrawerOrders;
+  }, [sortedDrawerOrders, stackDirection]);
 
   const { freshCutId, currentNextId } = useMemo(
     () => resolveHighlightedTaskIds(sortedDrawerOrders, activeRollName, recentlyCutTaskId),
@@ -610,13 +694,13 @@ export const AssemblyQueueDrawer: React.FC<AssemblyQueueDrawerProps> = ({
   );
 
   useEffect(() => {
-    if (isOpen && activeUnitRef.current) {
+    if (isOpen && recentlyCutTaskId && activeUnitRef.current) {
       activeUnitRef.current.scrollIntoView({
         behavior: 'smooth',
         block: 'center',
       });
     }
-  }, [isOpen, freshCutId, currentNextId, stackDirection]);
+  }, [isOpen, recentlyCutTaskId, stackDirection]);
 
   useEffect(() => {
     if (!isOpen || isPinned) return;
@@ -634,13 +718,17 @@ export const AssemblyQueueDrawer: React.FC<AssemblyQueueDrawerProps> = ({
         isLeft ? 'left-0' : 'right-0'
       } z-40 flex select-none`}
     >
-      {/* Інтерактивна межа для розтягування ширини панелі мишкою або пальцем */}
+      {/* Інтерактивна сенсорна межа для зміни ширини панелі */}
       {!isLeft && (
         <div
           onPointerDown={handleStartResize}
           title="Потягніть межу вліво/вправо, щоб змінити ширину стопки"
-          className="w-2 h-full cursor-ew-resize bg-sky-500/20 hover:bg-amber-400 transition-colors"
-        />
+          className="w-5 h-full cursor-ew-resize touch-none bg-sky-500/20 hover:bg-amber-400/70 transition-colors flex items-center justify-center border-l border-sky-500/40"
+        >
+          <span className="text-sky-200 font-black text-sm leading-none pointer-events-none">
+            ⋮
+          </span>
+        </div>
       )}
 
       <div
@@ -648,81 +736,81 @@ export const AssemblyQueueDrawer: React.FC<AssemblyQueueDrawerProps> = ({
         className="h-full bg-slate-900 border-sky-500/80 shadow-2xl flex flex-col justify-between"
       >
         {/* Шапка вертикальної панелі */}
-        <div className="p-2.5 bg-slate-950 border-b border-slate-800 space-y-2">
+        <div className="p-3 bg-slate-950 border-b border-slate-800 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="text-sm">📏</span>
-              <h3 className="text-xs font-black text-white uppercase tracking-wider">
-                Стопка по шторах ({isLeft ? 'Зліва' : 'Справа'})
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-base">📏</span>
+              <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-wider truncate">
+                Стопка ({isLeft ? 'Зліва' : 'Справа'})
               </h3>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() =>
                   updateLiveLayout({ drawerPosition: isLeft ? 'right' : 'left' })
                 }
-                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 text-[10px] font-bold cursor-pointer"
+                className="min-h-[42px] px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-bold cursor-pointer"
                 title="Переставити панель стопки на інший бік екрана"
               >
-                {isLeft ? '➡ Вправо' : '⬅ Вліво'}
+                {isLeft ? '➡' : '⬅'}
               </button>
               <button
                 type="button"
                 onClick={() => setIsPinned(!isPinned)}
-                className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ${
+                className={`min-h-[42px] px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                   isPinned
                     ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                    : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+                    : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
                 }`}
               >
-                📌 {isPinned ? 'Закріплено' : 'Авто'}
+                📌 {isPinned ? 'Фікс' : 'Авто'}
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-lg text-xs font-bold cursor-pointer"
+                className="min-w-[42px] min-h-[42px] bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-sm font-bold cursor-pointer flex items-center justify-center"
               >
                 ✕
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+          <div className="grid grid-cols-2 gap-2 text-xs">
             <button
               type="button"
               onClick={() => setStackDirection('bottom_up')}
-              className={`py-1 px-2 rounded-lg font-bold border cursor-pointer transition-all ${
+              className={`min-h-[42px] py-1.5 px-2.5 rounded-xl font-bold border cursor-pointer transition-all ${
                 stackDirection === 'bottom_up'
                   ? 'bg-sky-600 border-sky-400 text-white'
-                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                  : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
               }`}
             >
-              ⬆ Знизу вверх (Стопка)
+              ⬆ Знизу вверх
             </button>
             <button
               type="button"
               onClick={() => setStackDirection('top_down')}
-              className={`py-1 px-2 rounded-lg font-bold border cursor-pointer transition-all ${
+              className={`min-h-[42px] py-1.5 px-2.5 rounded-xl font-bold border cursor-pointer transition-all ${
                 stackDirection === 'top_down'
                   ? 'bg-sky-600 border-sky-400 text-white'
-                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                  : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
               }`}
             >
-              ⬇ Зверху вниз (#1 ➔ #N)
+              ⬇ Зверху вниз (#1➔#N)
             </button>
           </div>
         </div>
 
         {/* Вертикальний список замовлень та комплектів штор */}
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
-          {sortedDrawerOrders.length === 0 ? (
-            <div className="text-center py-12 text-slate-500 text-xs">
+        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          {displayedDrawerOrders.length === 0 ? (
+            <div className="text-center py-12 text-slate-400 text-sm">
               Немає активних замовлень.
             </div>
           ) : (
-            sortedDrawerOrders.map((ord) => {
+            displayedDrawerOrders.map((ord) => {
               const rawUnits = groupOrderTasksByCurtain(ord);
               const orderedUnits =
                 stackDirection === 'bottom_up' ? [...rawUnits].reverse() : rawUnits;
@@ -735,7 +823,7 @@ export const AssemblyQueueDrawer: React.FC<AssemblyQueueDrawerProps> = ({
               return (
                 <div
                   key={ord.id}
-                  className={`p-2.5 rounded-xl border transition-all space-y-2 ${
+                  className={`p-3 rounded-xl border transition-all space-y-2 ${
                     isUrgent
                       ? 'bg-red-950/30 border-red-500/80'
                       : isAllDone
@@ -743,29 +831,29 @@ export const AssemblyQueueDrawer: React.FC<AssemblyQueueDrawerProps> = ({
                       : 'bg-slate-950 border-slate-800'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1 border-b border-slate-800 pb-1.5 text-xs">
-                    <div className="flex items-center gap-1.5">
-                      <span className="px-1.5 py-0.5 rounded font-mono font-black text-[10px] bg-emerald-500 text-slate-950">
+                  <div className="flex items-center justify-between gap-1.5 border-b border-slate-800 pb-1.5 text-xs">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span className="px-2 py-0.5 rounded font-mono font-black text-xs bg-emerald-500 text-slate-950 shrink-0">
                         Місце #{ord.tableQueueRank}
                       </span>
                       <span className="font-mono font-black text-white">
                         ЗК #{getPrimaryOrderNumber(ord)}
                       </span>
                       {getSecondaryBasNumber(ord) && (
-                        <span className="text-[10px] font-mono text-slate-400">
+                        <span className="text-xs font-mono text-slate-400">
                           [{getSecondaryBasNumber(ord)}]
                         </span>
                       )}
-                      <span className="text-[10px] text-slate-400 truncate max-w-[100px]">
+                      <span className="text-xs text-slate-300 truncate max-w-[120px]">
                         ({ord.customerName || 'Покупець'})
                       </span>
                     </div>
-                    <span className="font-mono text-[10px] text-sky-300 font-bold">
+                    <span className="font-mono text-xs text-sky-300 font-bold shrink-0">
                       {done}/{total} дет.
                     </span>
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     {orderedUnits.map((unit) => {
                       const hasFreshCut = unit.tasks.some((t) => t.id === freshCutId);
                       const hasCurrentNext = unit.tasks.some((t) => t.id === currentNextId);
@@ -776,33 +864,33 @@ export const AssemblyQueueDrawer: React.FC<AssemblyQueueDrawerProps> = ({
                         <div
                           key={unit.unitKey}
                           ref={shouldAttachRef ? activeUnitRef : null}
-                          className={`w-full p-2 rounded-xl border transition-all space-y-1 ${
+                          className={`w-full p-2.5 rounded-xl border transition-all space-y-1.5 ${
                             hasFreshCut
                               ? 'bg-amber-950/95 border-2 border-amber-400 text-amber-100 shadow-md'
                               : hasCurrentNext
                               ? 'bg-sky-950/95 border-2 border-sky-400 text-sky-100 shadow-md'
                               : unit.isAllDone
                               ? 'bg-emerald-950/30 border-emerald-700/60 text-slate-200'
-                              : 'bg-slate-900 border-slate-800 text-slate-300'
+                              : 'bg-slate-900 border-slate-800 text-slate-200'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-1">
+                          <div className="flex items-center justify-between gap-1.5">
                             <span className="font-mono font-black text-xs text-white">
                               Штора #{unit.curtainNumber}: {unit.title}
                             </span>
                             <span
-                              className={`px-1.5 py-0.5 rounded font-mono font-black text-[10px] ${
+                              className={`px-2 py-0.5 rounded font-mono font-black text-xs shrink-0 ${
                                 unit.isAllDone
                                   ? 'bg-emerald-500 text-slate-950'
                                   : 'bg-slate-800 text-amber-300'
                               }`}
                             >
-                              Комплект: {unit.doneCount}/{unit.totalCount}
+                              {unit.doneCount}/{unit.totalCount}
                             </span>
                           </div>
 
                           {unit.variantText && (
-                            <div className="text-[10px] font-mono text-sky-300 leading-tight">
+                            <div className="text-xs font-mono text-sky-300 leading-snug">
                               {unit.variantText}
                             </div>
                           )}
@@ -817,14 +905,14 @@ export const AssemblyQueueDrawer: React.FC<AssemblyQueueDrawerProps> = ({
                               return (
                                 <div
                                   key={task.id}
-                                  className={`px-2 py-1 rounded-lg flex items-center justify-between gap-2 font-mono text-[10px] ${
+                                  className={`px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 font-mono text-xs ${
                                     isTaskFresh
                                       ? 'bg-amber-400 text-slate-950 font-black'
                                       : isTaskNext
                                       ? 'bg-sky-400 text-slate-950 font-black'
                                       : task.isCut
                                       ? 'bg-emerald-950/80 border border-emerald-600/60 text-emerald-200 font-bold'
-                                      : 'bg-slate-950 border border-slate-800 text-slate-300'
+                                      : 'bg-slate-950 border border-slate-800 text-slate-200'
                                   }`}
                                 >
                                   <span className="truncate">
@@ -854,12 +942,12 @@ export const AssemblyQueueDrawer: React.FC<AssemblyQueueDrawerProps> = ({
           )}
         </div>
 
-        <div className="p-2 bg-slate-950 border-t border-slate-800 flex justify-between items-center text-[10px] text-slate-400">
-          <span>Ширина: {drawerWidth} px (тягніть межу)</span>
+        <div className="p-2.5 bg-slate-950 border-t border-slate-800 flex justify-between items-center text-xs text-slate-300">
+          <span>Ширина: {drawerWidth} px</span>
           <button
             type="button"
             onClick={onClose}
-            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded font-bold cursor-pointer"
+            className="min-h-[42px] px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl font-bold cursor-pointer"
           >
             Згорнути
           </button>
@@ -870,8 +958,12 @@ export const AssemblyQueueDrawer: React.FC<AssemblyQueueDrawerProps> = ({
         <div
           onPointerDown={handleStartResize}
           title="Потягніть межу вліво/вправо, щоб змінити ширину стопки"
-          className="w-2 h-full cursor-ew-resize bg-sky-500/20 hover:bg-amber-400 transition-colors"
-        />
+          className="w-5 h-full cursor-ew-resize touch-none bg-sky-500/20 hover:bg-amber-400/70 transition-colors flex items-center justify-center border-r border-sky-500/40"
+        >
+          <span className="text-sky-200 font-black text-sm leading-none pointer-events-none">
+            ⋮
+          </span>
+        </div>
       )}
     </div>
   );

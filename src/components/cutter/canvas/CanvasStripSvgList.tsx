@@ -109,6 +109,8 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
       onPointerMove={onSvgPointerMove}
       onPointerUp={onSvgPointerUp}
       className={`w-full h-auto select-none ${
+        isDefectMode || Boolean(dragState) ? 'touch-none ' : ''
+      }${
         isDefectMode
           ? 'cursor-crosshair'
           : dragState
@@ -342,13 +344,13 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
               <g className="cursor-pointer">
                 <rect
                   x={badgeX}
-                  y={badgeY - 14}
+                  y={badgeY - 26}
                   width={badgeW}
-                  height="18"
-                  rx="4"
+                  height="28"
+                  rx="6"
                   fill="#0f172a"
                   stroke="#38bdf8"
-                  strokeWidth="1"
+                  strokeWidth="1.5"
                   className="hover:fill-sky-800 transition-colors"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -357,9 +359,9 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                 />
                 <text
                   x={centerX}
-                  y={badgeY - 2}
+                  y={badgeY - 7}
                   fill="#38bdf8"
-                  fontSize="11"
+                  fontSize="14"
                   fontWeight="900"
                   textAnchor="middle"
                   className="pointer-events-none"
@@ -369,13 +371,13 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
 
                 <rect
                   x={badgeX}
-                  y={badgeY + badgeH - 4}
+                  y={badgeY + badgeH - 2}
                   width={badgeW}
-                  height="18"
-                  rx="4"
+                  height="28"
+                  rx="6"
                   fill="#0f172a"
                   stroke="#38bdf8"
-                  strokeWidth="1"
+                  strokeWidth="1.5"
                   className="hover:fill-sky-800 transition-colors"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -384,9 +386,9 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                 />
                 <text
                   x={centerX}
-                  y={badgeY + badgeH + 9}
+                  y={badgeY + badgeH + 17}
                   fill="#38bdf8"
-                  fontSize="11"
+                  fontSize="14"
                   fontWeight="900"
                   textAnchor="middle"
                   className="pointer-events-none"
@@ -553,33 +555,66 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                   </text>
 
                   {canEditLayout && (
-                    <g
-                      className="cursor-pointer hover:opacity-90"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveDefect(d.id);
-                      }}
-                    >
-                      <rect
-                        x={defectX + defectW - 32}
-                        y={visualY + 3}
-                        width="28"
-                        height="24"
-                        rx="6"
-                        fill="#b91c1c"
-                      />
-                      <text
-                        x={defectX + defectW - 18}
-                        y={visualY + 19}
-                        fill="#ffffff"
-                        fontSize="15"
-                        fontWeight="900"
-                        textAnchor="middle"
-                        className="pointer-events-none"
+                    <>
+                      <g
+                        className="cursor-pointer hover:opacity-90"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenEditDefect(d);
+                        }}
                       >
-                        ✕
-                      </text>
-                    </g>
+                        <rect
+                          x={defectX + defectW - 90}
+                          y={visualY + 3}
+                          width="40"
+                          height="36"
+                          rx="8"
+                          fill="#0369a1"
+                          stroke="#38bdf8"
+                          strokeWidth="1.5"
+                        />
+                        <text
+                          x={defectX + defectW - 70}
+                          y={visualY + 26}
+                          fill="#ffffff"
+                          fontSize="18"
+                          fontWeight="900"
+                          textAnchor="middle"
+                          className="pointer-events-none"
+                        >
+                          ✏️
+                        </text>
+                      </g>
+                      <g
+                        className="cursor-pointer hover:opacity-90"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveDefect(d.id);
+                        }}
+                      >
+                        <rect
+                          x={defectX + defectW - 44}
+                          y={visualY + 3}
+                          width="40"
+                          height="36"
+                          rx="8"
+                          fill="#b91c1c"
+                          stroke="#fca5a5"
+                          strokeWidth="1.5"
+                        />
+                        <text
+                          x={defectX + defectW - 24}
+                          y={visualY + 27}
+                          fill="#ffffff"
+                          fontSize="18"
+                          fontWeight="900"
+                          textAnchor="middle"
+                          className="pointer-events-none"
+                        >
+                          ✕
+                        </text>
+                      </g>
+                    </>
                   )}
                 </g>
               );
@@ -728,9 +763,35 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                           stroke={isUrgent ? '#ef4444' : '#1e293b'}
                           strokeWidth={isUrgent ? '2' : '1.5'}
                         />
+                        {(piece.task.queueRank || piece.task.curtainNumber) && (
+                          <g>
+                            <rect
+                              x={piece.xMm + 16}
+                              y={strip.schematicY + 14}
+                              width={Math.min(passportWidth - 28, 220)}
+                              height="28"
+                              rx="6"
+                              fill="#065f46"
+                              stroke="#34d399"
+                              strokeWidth="1.5"
+                            />
+                            <text
+                              x={piece.xMm + 26}
+                              y={strip.schematicY + 34}
+                              fill="#ecfdf5"
+                              fontSize="16"
+                              fontWeight="900"
+                              fontFamily="monospace"
+                            >
+                              {piece.task.queueRank ? `Місце #${piece.task.queueRank}` : ''}
+                              {piece.task.queueRank && piece.task.curtainNumber ? ' • ' : ''}
+                              {piece.task.curtainNumber ? `Шт.#${piece.task.curtainNumber}` : ''}
+                            </text>
+                          </g>
+                        )}
                         <text
                           x={piece.xMm + 20}
-                          y={strip.schematicY + 44}
+                          y={strip.schematicY + (piece.task.queueRank || piece.task.curtainNumber ? 74 : 44)}
                           fill={
                             isTargetForSwap
                               ? '#fef08a'
@@ -746,7 +807,7 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                         </text>
                         <text
                           x={piece.xMm + 20}
-                          y={strip.schematicY + 80}
+                          y={strip.schematicY + (piece.task.queueRank || piece.task.curtainNumber ? 108 : 80)}
                           fill="#38bdf8"
                           fontSize="20"
                           fontWeight="bold"
@@ -755,7 +816,7 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                         </text>
                         <text
                           x={piece.xMm + 20}
-                          y={strip.schematicY + 116}
+                          y={strip.schematicY + (piece.task.queueRank || piece.task.curtainNumber ? 142 : 116)}
                           fill="#94a3b8"
                           fontSize="18"
                           fontWeight="bold"
@@ -777,9 +838,9 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                         />
                         <text
                           x={cutBlockX + cutBlockW / 2}
-                          y={strip.schematicY + 80}
+                          y={strip.schematicY + 94}
                           fill="#fde047"
-                          fontSize="28"
+                          fontSize="26"
                           fontWeight="900"
                           fontFamily="monospace"
                           textAnchor="middle"
@@ -788,9 +849,9 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                         </text>
                         <text
                           x={cutBlockX + cutBlockW / 2}
-                          y={strip.schematicY + 145}
+                          y={strip.schematicY + 154}
                           fill={isPieceLocked ? '#a7f3d0' : '#ffffff'}
-                          fontSize="48"
+                          fontSize="46"
                           fontWeight="900"
                           fontFamily="monospace"
                           textAnchor="middle"
@@ -818,14 +879,14 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                       {!isPieceLocked && (
                         <>
                           <rect
-                            x={piece.xMm + piece.widthMm - 170}
-                            y={strip.schematicY + 14}
-                            width="38"
-                            height="32"
-                            rx="6"
+                            x={piece.xMm + piece.widthMm - 184}
+                            y={strip.schematicY + 12}
+                            width="48"
+                            height="44"
+                            rx="8"
                             fill="#1e293b"
-                            stroke="#334155"
-                            strokeWidth="1.5"
+                            stroke="#fbbf24"
+                            strokeWidth="2"
                             className="cursor-pointer hover:fill-amber-600"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -839,10 +900,10 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                             }}
                           />
                           <text
-                            x={piece.xMm + piece.widthMm - 151}
-                            y={strip.schematicY + 36}
+                            x={piece.xMm + piece.widthMm - 160}
+                            y={strip.schematicY + 41}
                             fill="#fef08a"
-                            fontSize="17"
+                            fontSize="22"
                             textAnchor="middle"
                             className="pointer-events-none"
                           >
@@ -856,14 +917,14 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                         !isPieceLocked && (
                           <>
                             <rect
-                              x={piece.xMm + piece.widthMm - 215}
-                              y={strip.schematicY + 14}
-                              width="38"
-                              height="32"
-                              rx="6"
+                              x={piece.xMm + piece.widthMm - 240}
+                              y={strip.schematicY + 12}
+                              width="48"
+                              height="44"
+                              rx="8"
                               fill="#0369a1"
                               stroke="#38bdf8"
-                              strokeWidth="1.5"
+                              strokeWidth="2"
                               className="cursor-pointer hover:fill-sky-500"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -872,10 +933,10 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                               }}
                             />
                             <text
-                              x={piece.xMm + piece.widthMm - 196}
-                              y={strip.schematicY + 36}
+                              x={piece.xMm + piece.widthMm - 216}
+                              y={strip.schematicY + 41}
                               fill="#ffffff"
-                              fontSize="16"
+                              fontSize="22"
                               textAnchor="middle"
                               className="pointer-events-none"
                             >
@@ -885,20 +946,20 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                         )}
 
                       <rect
-                        x={piece.xMm + piece.widthMm - 124}
-                        y={strip.schematicY + 14}
-                        width="114"
-                        height="32"
-                        rx="6"
+                        x={piece.xMm + piece.widthMm - 128}
+                        y={strip.schematicY + 12}
+                        width="118"
+                        height="44"
+                        rx="8"
                         fill={isPieceLocked ? '#059669' : '#1e293b'}
                         stroke={isPieceLocked ? '#10b981' : '#334155'}
                         strokeWidth="1.5"
                       />
                       <text
-                        x={piece.xMm + piece.widthMm - 67}
-                        y={strip.schematicY + 35}
+                        x={piece.xMm + piece.widthMm - 69}
+                        y={strip.schematicY + 40}
                         fill="#ffffff"
-                        fontSize="14"
+                        fontSize="15"
                         fontWeight="900"
                         textAnchor="middle"
                       >
@@ -909,9 +970,23 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
 
                   {isMedium && (
                     <g>
+                      {(piece.task.queueRank || piece.task.curtainNumber) && (
+                        <text
+                          x={piece.xMm + 14}
+                          y={strip.schematicY + 24}
+                          fill="#6ee7b7"
+                          fontSize="14"
+                          fontWeight="900"
+                          fontFamily="monospace"
+                        >
+                          {piece.task.queueRank ? `Місце #${piece.task.queueRank}` : ''}
+                          {piece.task.queueRank && piece.task.curtainNumber ? ' • ' : ''}
+                          {piece.task.curtainNumber ? `Шт.#${piece.task.curtainNumber}` : ''}
+                        </text>
+                      )}
                       <text
                         x={piece.xMm + 14}
-                        y={strip.schematicY + 36}
+                        y={strip.schematicY + (piece.task.queueRank || piece.task.curtainNumber ? 48 : 36)}
                         fill={
                           isTargetForSwap
                             ? '#fef08a'
@@ -927,28 +1002,28 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                       </text>
                       <text
                         x={piece.xMm + 14}
-                        y={strip.schematicY + 62}
+                        y={strip.schematicY + 70}
                         fill="#38bdf8"
-                        fontSize="16"
+                        fontSize="15"
                         fontWeight="bold"
                       >
                         👤{' '}
-                        {clientName.length > 18
-                          ? `${clientName.substring(0, 18)}...`
+                        {clientName.length > 16
+                          ? `${clientName.substring(0, 16)}...`
                           : clientName}
                       </text>
 
                       {!isPieceLocked && (
                         <>
                           <rect
-                            x={piece.xMm + piece.widthMm - 146}
-                            y={strip.schematicY + 12}
-                            width="34"
-                            height="30"
-                            rx="6"
+                            x={piece.xMm + piece.widthMm - 154}
+                            y={strip.schematicY + 10}
+                            width="48"
+                            height="44"
+                            rx="8"
                             fill="#1e293b"
-                            stroke="#334155"
-                            strokeWidth="1.5"
+                            stroke="#fbbf24"
+                            strokeWidth="2"
                             className="cursor-pointer hover:fill-amber-600"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -962,10 +1037,10 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                             }}
                           />
                           <text
-                            x={piece.xMm + piece.widthMm - 129}
-                            y={strip.schematicY + 33}
+                            x={piece.xMm + piece.widthMm - 130}
+                            y={strip.schematicY + 39}
                             fill="#fef08a"
-                            fontSize="16"
+                            fontSize="22"
                             textAnchor="middle"
                             className="pointer-events-none"
                           >
@@ -975,29 +1050,29 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                       )}
 
                       <rect
-                        x={piece.xMm + piece.widthMm - 104}
-                        y={strip.schematicY + 12}
-                        width="94"
-                        height="30"
-                        rx="6"
+                        x={piece.xMm + piece.widthMm - 100}
+                        y={strip.schematicY + 10}
+                        width="92"
+                        height="44"
+                        rx="8"
                         fill={isPieceLocked ? '#059669' : '#1e293b'}
                         stroke={isPieceLocked ? '#10b981' : '#334155'}
                         strokeWidth="1.5"
                       />
                       <text
-                        x={piece.xMm + piece.widthMm - 57}
-                        y={strip.schematicY + 32}
+                        x={piece.xMm + piece.widthMm - 54}
+                        y={strip.schematicY + 37}
                         fill="#ffffff"
                         fontSize="13"
                         fontWeight="900"
                         textAnchor="middle"
                       >
-                        {isPieceLocked ? '✓ ПОРІЗАНО' : 'У ЧЕРЗІ'}
+                        {isPieceLocked ? '✓ РІЗ' : 'ЧЕРГА'}
                       </text>
 
                       <rect
                         x={piece.xMm + 10}
-                        y={strip.schematicY + 74}
+                        y={strip.schematicY + 80}
                         width={piece.widthMm - 20}
                         height="38"
                         rx="8"
@@ -1007,9 +1082,9 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                       />
                       <text
                         x={piece.xMm + 20}
-                        y={strip.schematicY + 100}
+                        y={strip.schematicY + 106}
                         fill="#fde047"
-                        fontSize="20"
+                        fontSize="19"
                         fontWeight="900"
                         fontFamily="monospace"
                       >
@@ -1018,11 +1093,11 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
 
                       <text
                         x={piece.xMm + piece.widthMm / 2}
-                        y={strip.schematicY + 165}
+                        y={strip.schematicY + 168}
                         fill={isPieceLocked ? '#a7f3d0' : '#ffffff'}
                         fontSize={Math.min(
-                          48,
-                          Math.max(34, Math.floor(piece.widthMm / 11))
+                          46,
+                          Math.max(32, Math.floor(piece.widthMm / 11))
                         )}
                         fontWeight="900"
                         fontFamily="monospace"
@@ -1051,16 +1126,51 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
 
                   {isNarrow && (
                     <g>
+                      {!isPieceLocked && (
+                        <>
+                          <rect
+                            x={piece.xMm + piece.widthMm / 2 - 24}
+                            y={strip.schematicY + 6}
+                            width="48"
+                            height="40"
+                            rx="8"
+                            fill="#1e293b"
+                            stroke="#fbbf24"
+                            strokeWidth="2"
+                            className="cursor-pointer hover:fill-amber-600"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSendToBufferWithMeta(
+                                piece.task,
+                                strip.index,
+                                piece.xMm,
+                                piece.widthMm,
+                                piece.heightMm
+                              );
+                            }}
+                          />
+                          <text
+                            x={piece.xMm + piece.widthMm / 2}
+                            y={strip.schematicY + 33}
+                            fill="#fef08a"
+                            fontSize="20"
+                            textAnchor="middle"
+                            className="pointer-events-none"
+                          >
+                            ⏳
+                          </text>
+                        </>
+                      )}
                       <g
                         transform={`rotate(-90, ${
                           piece.xMm + piece.widthMm / 2
-                        }, ${strip.schematicY + piece.visualHeight / 2})`}
+                        }, ${strip.schematicY + piece.visualHeight / 2 + 16})`}
                       >
                         <text
                           x={piece.xMm + piece.widthMm / 2}
-                          y={strip.schematicY + piece.visualHeight / 2 - 14}
+                          y={strip.schematicY + piece.visualHeight / 2 + 4}
                           fill="#ffffff"
-                          fontSize="26"
+                          fontSize="22"
                           fontWeight="900"
                           fontFamily="monospace"
                           textAnchor="middle"
@@ -1068,31 +1178,25 @@ export const CanvasStripSvgList: React.FC<CanvasStripSvgListProps> = ({
                           {plisseFolds > 0 ? (
                             <>
                               ✂️ Ш: {piece.widthMm} мм ❘ 🪗 {plisseFolds} скл.
-                              <tspan fontSize="20" fill="#34d399">
-                                {' '}
-                                ({plisseSideMm}+{plisseSideMm})
-                              </tspan>
                             </>
                           ) : (
                             <>
                               ✂️ {piece.widthMm} × {piece.heightMm}
-                              <tspan fontSize="24" fill="#94a3b8">
-                                {' '}
-                                мм
-                              </tspan>
                             </>
                           )}
                         </text>
                         <text
                           x={piece.xMm + piece.widthMm / 2}
-                          y={strip.schematicY + piece.visualHeight / 2 + 18}
+                          y={strip.schematicY + piece.visualHeight / 2 + 30}
                           fill="#fde047"
-                          fontSize="18"
+                          fontSize="15"
                           fontWeight="900"
                           fontFamily="monospace"
                           textAnchor="middle"
                         >
-                          🪟 {orderedW} × {orderedH} | #{clientDocNum}
+                          {piece.task.queueRank ? `#${piece.task.queueRank} ` : ''}
+                          {piece.task.curtainNumber ? `Шт.#${piece.task.curtainNumber} ` : ''}
+                          | #{clientDocNum}
                         </text>
                       </g>
                     </g>

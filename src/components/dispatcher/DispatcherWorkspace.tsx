@@ -28,22 +28,27 @@ import type { AuthSession } from '../../types/auth';
 import {
   parseFabricFromVariant,
   getCachedCatalogItems,
+  getCachedCatalogGroups,
   getTechnologySettings,
+  getProductionWarehouseName,
   resolveOrderRouteStepStatus,
   isMaterialChangeForFabric,
+  BAS_SETTINGS_UPDATED_EVENT,
+  BAS_CATALOG_UPDATED_EVENT,
 } from '../../utils/fabricParser';
 import {
-  extractProduct2DFabrics,
-  build2DTaskId,
   getExpected2DTaskIdsForCurtain,
 } from '../../utils/multiFabricExtractor';
 import { areAllRouteStepsCompleted } from '../../utils/routeEngine';
+import {
+  evaluateOrderMaterialCoverage,
+  buildUniversalOrderTasksForDispatcher,
+} from '../../utils/universalQueueBuilder';
 import { WarehouseView } from '../warehouse/WarehouseView';
 import {
-  loadQueueConfig,
+  useQueueConfig,
   sortOrderQueue,
   applyAutoUrgentEscalation,
-  type MultiLevelQueueConfig,
 } from '../../utils/orderQueueManager';
 import { useWorkstationUILayout } from '../../utils/uiLayoutManager';
 
@@ -63,46 +68,10 @@ interface DispatcherWorkspaceProps {
 
 const isWorkshopWarehouse = (wh?: string): boolean => {
   if (!wh) return false;
-  const targetWh = (
-    getTechnologySettings().productionWarehouse ||
-    localStorage.getItem('dunes_production_warehouse') ||
-    ''
-  )
-    .trim()
-    .toLowerCase();
+  const targetWh = getProductionWarehouseName().trim().toLowerCase();
   const w = wh.toLowerCase().trim();
   if (targetWh && w === targetWh) return true;
   return w.includes('виробництв') || w.includes('цех');
-};
-
-const isFabricInWorkshop = (
-  fabricName: string,
-  warehouseStock: GroupedMaterialStock[]
-): boolean => {
-  if (!fabricName) return false;
-  const clean = fabricName.toLowerCase().trim();
-
-  const matched = warehouseStock.find((s) => {
-    const sMat = (s.materialName || '').toLowerCase().trim();
-    const sVar = (s.variantName || '').toLowerCase().trim();
-    const full = `${sMat} ${sVar}`.trim();
-    return (
-      sMat === clean ||
-      clean.includes(sMat) ||
-      sMat.includes(clean) ||
-      full === clean ||
-      clean.includes(full)
-    );
-  });
-
-  if (!matched) return false;
-
-  const prodStock = matched.totalProductionStock ?? 0;
-  const hasRollsInShop = (matched.rolls || []).some(
-    (r) => r.quantity > 0 && isWorkshopWarehouse(r.warehouse)
-  );
-
-  return prodStock > 0 || hasRollsInShop;
 };
 
 const enrichOrdersWithStock = (
@@ -113,7 +82,9 @@ const enrichOrdersWithStock = (
     return rawOrders;
   }
 
+  const settings = getTechnologySettings();
   const catalogItems = getCachedCatalogItems();
+  const catalogGroups = getCachedCatalogGroups();
 
   return rawOrders.map((ord) => {
     if (
@@ -125,40 +96,17 @@ const enrichOrdersWithStock = (
       return ord;
     }
 
-    let totalItems = 0;
-    let inWorkshopItems = 0;
-    let missingItems = 0;
-
-    (ord.products || []).forEach((prod) => {
-      const qty = prod.quantity || 1;
-      totalItems += qty;
-
-      const fabricSlots = extractProduct2DFabrics(prod, undefined, catalogItems);
-      const allFabricsInShop =
-        fabricSlots.length > 0 &&
-        fabricSlots.every(
-          (slot) =>
-            Boolean(slot.fabricName) &&
-            isFabricInWorkshop(slot.fabricName, warehouseStock)
-        );
-
-      if (allFabricsInShop) {
-        inWorkshopItems += qty;
-      } else {
-        missingItems += qty;
-      }
-    });
-
-    const hasPartialStock = inWorkshopItems > 0 && missingItems > 0;
+    const materialCoverage = evaluateOrderMaterialCoverage(
+      ord,
+      warehouseStock,
+      settings,
+      catalogItems,
+      catalogGroups
+    );
 
     return {
       ...ord,
-      materialCoverage: {
-        totalItems,
-        inWorkshopItems,
-        missingItems,
-        hasPartialStock,
-      },
+      materialCoverage,
     };
   });
 };
@@ -212,9 +160,24 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
   const [selectedHistoryOrder, setSelectedHistoryOrder] =
     useState<ProductionOrder | null>(null);
   const [isQueueSettingsOpen, setIsQueueSettingsOpen] = useState(false);
-  const [queueConfig, setQueueConfig] = useState<MultiLevelQueueConfig>(() =>
-    loadQueueConfig()
-  );
+  const queueConfig = useQueueConfig();
+  const [settingsVersion, setSettingsVersion] = useState(0);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+
+  useEffect(() => {
+    const onSettings = () => setSettingsVersion((v) => v + 1);
+    const onCatalog = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+    window.addEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    return () => {
+      window.removeEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+      window.removeEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    };
+  }, []);
+
+  const settings = useMemo(() => getTechnologySettings(), [settingsVersion]);
+  const catalogItems = useMemo(() => getCachedCatalogItems(), [catalogVersion]);
+  const catalogGroups = useMemo(() => getCachedCatalogGroups(), [catalogVersion]);
 
   const getOrderCutPiecesCount = (ord: ProductionOrder): number => {
     if (ord.fabricStatus === 'ready') {
@@ -256,7 +219,6 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
     }
   }, [pendingUrgentOrders.length]);
 
-  const settings = useMemo(() => getTechnologySettings(), []);
   const lastPulseRef = useRef<{
     orders?: string;
     stock?: string;
@@ -279,6 +241,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
         orderNumber: request.orderNumber,
         stage: 'cutting_fabric',
         status: 'on_change_approval' as any,
+        statusName: 'На погодженні зміни',
         operator: dispatcherName,
         workplace: 'Диспетчерська',
         quantity: request.cutPiecesCount,
@@ -352,7 +315,6 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
         });
       }
 
-      onStatusChange(request.orderId, 'На погодженні зміни');
       await syncProductionData(true);
       alert(`📞 Замовлення #${request.orderNumber} передано менеджеру в 1С!`);
     } catch (err: any) {
@@ -626,7 +588,6 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
           workplace: 'Диспетчерська',
           reason: `Погоджено заміну комплектуючої на "${req?.newMaterial || ''}"`,
         });
-        onStatusChange(order.id, activeStepStatus);
         await syncProductionData(true);
         alert(
           `✅ Заміну комплектуючої для замовлення #${orderNum} виконано! Розкрій тканини на столі збережено.`
@@ -890,7 +851,6 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
         workplace: 'Диспетчерська',
         reason: `Повернено в роботу на етап "${activeStepStatus}" після рішення менеджера (${mode})`,
       });
-      onStatusChange(order.id, activeStepStatus);
       await syncProductionData(true);
       alert(
         `✅ Рішення по замовленню #${orderNum} успішно виконано! Майстер розкрою отримав сповіщення на столі.`
@@ -971,7 +931,6 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
         workplace: 'Диспетчерська',
         reason: `Повернено на етап "${restoredStepStatus}" після скасування/відхилення запиту зміни`,
       });
-      onStatusChange(order.id, restoredStepStatus);
 
       const fitsInCurrentRoll =
         activeRollLength > 0 && estimatedMeters <= activeRollLength;
@@ -1045,7 +1004,6 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
             workplace: 'Диспетчерська',
             reason: `Надано дозвіл на перерахунок плану та обхід браку на столі "${req.tableName}"`,
           });
-          onStatusChange(pausedOrder.id, stepStatus);
         }
 
         await syncProductionData(true);
@@ -1239,7 +1197,6 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
   }, [escalatedOrders, queueConfig]);
 
   const [isFullQueueDrawerOpen, setIsFullQueueDrawerOpen] = useState(false);
-  const catalogItems = getCachedCatalogItems();
 
   const allEnrichedOrders: EnrichedDrawerOrder[] = useMemo(() => {
     const activeBatchOrders = sortedOrders.filter((o) => {
@@ -1262,48 +1219,13 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
         ? getPrimaryOrderNumber(prevOrd)
         : undefined;
 
-      const tasks = ord.products.flatMap((prod) => {
-        const fabricSlots = extractProduct2DFabrics(prod, settings, catalogItems);
-        const items: any[] = [];
-
-        fabricSlots.forEach((slot) => {
-          const slotBadge = slot.isMultiFabric
-            ? ` [${slot.slotIndex}/${slot.totalSlots}${
-                slot.zoneLabel ? ` ${slot.zoneLabel}` : ''
-              }]`
-            : '';
-
-          for (let i = 0; i < (prod.quantity || 1); i++) {
-            const tid = build2DTaskId(
-              ord.id,
-              prod.id || 'item',
-              i,
-              slot.slotIndex,
-              slot.totalSlots
-            );
-            items.push({
-              id: tid,
-              orderId: ord.id,
-              orderNumber: ord.number,
-              customerOrderNumber: ord.customerOrderNumber || ord.number,
-              customerRefNumber: ord.customerRefNumber,
-              customerName: ord.customerName || 'Покупець',
-              productName: `${prod.name}${slotBadge}`,
-              fabricName: slot.fabricName || 'Тканина',
-              cutWidthMm: slot.cutWidthMm,
-              cutHeightMm: slot.cutHeightMm,
-              orderWidthMm: slot.orderWidthMm,
-              orderHeightMm: slot.orderHeightMm,
-              isRotated90: false,
-              isCut: ord.fabricStatus === 'ready' || cutTaskIds.includes(tid),
-              isUrgent: Boolean(ord.isUrgent),
-              variant: prod.variant,
-            });
-          }
-        });
-
-        return items;
-      });
+      const tasks = buildUniversalOrderTasksForDispatcher(
+        ord,
+        settings,
+        catalogItems,
+        catalogGroups,
+        cutTaskIds
+      );
 
       return {
         ...ord,
@@ -1314,7 +1236,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
         otherTableNames: [],
       };
     });
-  }, [sortedOrders, catalogItems, cutTaskIds]);
+  }, [sortedOrders, settings, catalogItems, catalogGroups, cutTaskIds]);
 
   const inWorkOrdersCount = sortedOrders.filter((o) => {
     const raw = (o.status || '').toLowerCase().trim();
@@ -1389,11 +1311,11 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => handleOpenChat(lastUrgentOrderForChat)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border cursor-pointer dunes-scaled-btn ${
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-1.5 border cursor-pointer dunes-scaled-btn ${
                       unreadChatCount > 0
                         ? 'bg-rose-600 border-rose-400 text-white'
                         : 'bg-amber-500/10 border-amber-500 text-amber-300'
@@ -1401,7 +1323,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
                   >
                     <span>💬 Чат</span>
                     {unreadChatCount > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-white text-rose-700 font-mono text-[10px] font-black">
+                      <span className="px-1.5 py-0.5 rounded-full bg-white text-rose-700 font-mono text-xs font-black">
                         +{unreadChatCount}
                       </span>
                     )}
@@ -1410,7 +1332,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsWarehouseActive(true)}
-                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-750 border border-sky-500/50 text-sky-300 rounded-xl text-xs font-bold cursor-pointer dunes-scaled-btn"
+                    className="min-h-[44px] px-4 py-2 bg-slate-800 hover:bg-slate-750 border border-sky-500/50 text-sky-300 rounded-xl text-xs sm:text-sm font-bold cursor-pointer dunes-scaled-btn"
                   >
                     📦 Склад та рулони
                   </button>
@@ -1418,7 +1340,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsFullQueueDrawerOpen(true)}
-                    className="px-3 py-1.5 bg-amber-500/10 border border-amber-500/60 text-amber-300 rounded-xl text-xs font-bold cursor-pointer dunes-scaled-btn"
+                    className="min-h-[44px] px-4 py-2 bg-amber-500/10 border border-amber-500/60 text-amber-300 rounded-xl text-xs sm:text-sm font-bold cursor-pointer dunes-scaled-btn"
                   >
                     📏 Стопка ({allEnrichedOrders.length})
                   </button>
@@ -1426,7 +1348,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsQueueSettingsOpen(true)}
-                    className="px-3 py-1.5 bg-slate-800 border border-slate-700 text-slate-300 rounded-xl text-xs font-bold cursor-pointer dunes-scaled-btn"
+                    className="min-h-[44px] px-4 py-2 bg-slate-800 border border-slate-700 text-slate-300 rounded-xl text-xs sm:text-sm font-bold cursor-pointer dunes-scaled-btn"
                   >
                     ⚙️ Регламент
                   </button>
@@ -1434,11 +1356,11 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsCompletionModalOpen(true)}
-                    className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border bg-emerald-600/20 border-emerald-500/60 text-emerald-300 cursor-pointer dunes-scaled-btn"
+                    className="min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 border bg-emerald-600/20 border-emerald-500/60 text-emerald-300 cursor-pointer dunes-scaled-btn"
                   >
                     <span>📦 Закриття випуску</span>
                     {readyToCompleteCount > 0 && (
-                      <span className="bg-emerald-500 text-slate-950 px-1.5 py-0.2 rounded font-mono text-[10px] font-black">
+                      <span className="bg-emerald-500 text-slate-950 px-1.5 py-0.5 rounded font-mono text-xs font-black">
                         {readyToCompleteCount}
                       </span>
                     )}
@@ -1447,7 +1369,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsActiveMaterialsModalOpen(true)}
-                    className="px-3 py-1.5 bg-slate-800 border border-sky-500/40 text-white rounded-xl text-xs font-bold cursor-pointer dunes-scaled-btn"
+                    className="min-h-[44px] px-4 py-2 bg-slate-800 border border-sky-500/40 text-white rounded-xl text-xs sm:text-sm font-bold cursor-pointer dunes-scaled-btn"
                   >
                     🧵 В роботі ({inWorkOrdersCount})
                   </button>
@@ -1455,7 +1377,7 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsBatchModalOpen(true)}
-                    className="px-4 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-black shadow-md cursor-pointer dunes-scaled-btn"
+                    className="min-h-[44px] px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs sm:text-sm font-black shadow-md cursor-pointer dunes-scaled-btn"
                   >
                     🚀 Сформувати пачку
                   </button>
@@ -1559,7 +1481,10 @@ export const DispatcherWorkspace: React.FC<DispatcherWorkspaceProps> = ({
       <QueueSettingsModal
         isOpen={isQueueSettingsOpen}
         onClose={() => setIsQueueSettingsOpen(false)}
-        onConfigChanged={() => setQueueConfig(loadQueueConfig())}
+        catalogGroups={catalogGroups}
+        catalogItems={catalogItems}
+        orders={liveOrders}
+        onConfigChanged={() => syncProductionData(true)}
       />
 
       <AssemblyQueueDrawer

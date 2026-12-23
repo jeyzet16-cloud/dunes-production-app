@@ -6,7 +6,7 @@ import type {
   RouteStepConfig,
   CuttingTableConfig,
 } from '../../types/domain';
-import type { ResolvedStepProductHandoff } from '../../utils/routeEngine';
+import { formatOrderStatusLabel, type ResolvedStepProductHandoff } from '../../utils/routeEngine';
 
 export interface CurtainChecklistRow {
   key: string;
@@ -217,7 +217,7 @@ export const StationCurtainWorkCard: React.FC<StationCurtainWorkCardProps> = ({
               <b className="text-amber-300">{waitingFor.join(', ')}</b>
             </div>
             <span className="px-2.5 py-1 rounded bg-slate-950 border border-amber-700 font-mono text-[11px] text-amber-300">
-              Статус ЗК: {order.status}
+              Статус ЗК: {formatOrderStatusLabel(order.status)}
             </span>
           </div>
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import type { AuthSession } from '../../types/auth';
-import { loginWithPin } from '../../utils/authManager';
+import { loginWithPin, syncStaffAndDepartmentsFromBas } from '../../utils/authManager';
 
 interface PinLoginModalProps {
   isOpen: boolean;
@@ -16,12 +16,17 @@ export const PinLoginModal: React.FC<PinLoginModalProps> = ({
   // Внутрішній стан набраних цифр та помилки
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [isSyncingStaff, setIsSyncingStaff] = useState(false);
 
-  // 1. Очищення поля вводу при кожному відкритті модального вікна
+  // 1. Очищення поля вводу та синхронізація актуальних PIN-кодів із BAS при відкритті
   useEffect(() => {
     if (isOpen) {
       setPin('');
       setError(null);
+      setIsSyncingStaff(true);
+      syncStaffAndDepartmentsFromBas().finally(() => {
+        setIsSyncingStaff(false);
+      });
     }
   }, [isOpen]);
 
@@ -87,7 +92,9 @@ export const PinLoginModal: React.FC<PinLoginModalProps> = ({
             🔐
           </div>
           <h3 className="text-xl font-black text-white">Вхід за PIN-кодом</h3>
-          <p className="text-xs text-slate-400 mt-0.5">Введіть ваш 4-значний робочий код</p>
+          <p className="text-xs text-slate-400 mt-0.5">
+            {isSyncingStaff ? '⏳ Оновлення списку персоналу з BAS...' : 'Введіть ваш 4-значний робочий код'}
+          </p>
         </div>
 
         {/* Відображення 4 крапок PIN */}

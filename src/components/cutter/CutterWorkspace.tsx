@@ -37,6 +37,8 @@ import {
 import {
   getTechnologySettings,
   getCachedCatalogItems,
+  BAS_SETTINGS_UPDATED_EVENT,
+  BAS_CATALOG_UPDATED_EVENT,
 } from '../../utils/fabricParser';
 import { getCurrentSession } from '../../utils/authManager';
 import { api } from '../../api/client';
@@ -55,8 +57,9 @@ import {
   type EnrichedDrawerOrder,
 } from './AssemblyQueueDrawer';
 import {
-  loadQueueConfig,
+  useQueueConfig,
   sortOrderQueue,
+  sortCutTasksByQueueRules,
   applyAutoUrgentEscalation,
   canTakeOrderInWork,
 } from '../../utils/orderQueueManager';
@@ -91,10 +94,26 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
   onStatusChange,
   onRefreshOrders,
 }) => {
-  const settings: TechnologySettings = getTechnologySettings();
-  const catalogItems = getCachedCatalogItems();
+  const [settingsVersion, setSettingsVersion] = useState(0);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  const settings: TechnologySettings = useMemo(
+    () => getTechnologySettings(),
+    [settingsVersion]
+  );
+  const catalogItems = useMemo(() => getCachedCatalogItems(), [catalogVersion]);
   const currentSession = propSession || getCurrentSession();
-  const queueConfig = useMemo(() => loadQueueConfig(), []);
+  const queueConfig = useQueueConfig();
+
+  useEffect(() => {
+    const onSettings = () => setSettingsVersion((v) => v + 1);
+    const onCatalog = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+    window.addEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    return () => {
+      window.removeEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+      window.removeEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    };
+  }, []);
 
   const [queueMode, setQueueMode] = useState<'active' | 'shortage'>('active');
   const [activeFabricName, setActiveFabricName] = useState<string>('');
@@ -129,13 +148,65 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
     Array<{ taskId: string; orderId: string; orderNumber: string; productName: string; qty: number }>
   >([]);
   const [pendingTransferItems, setPendingTransferItems] = useState<typeof batchItems>([]);
-  const lastCutterPulseRef = useRef<{ stock?: string; acts?: string }>({});
+  const lastCutterPulseRef = useRef<{ stock?: string; acts?: string; tablePulse?: string }>({});
+  const lastLocalSaveRef = useRef<number>(0);
+  const activeTableIdRef = useRef<string>('');
+
+  const applyRemoteLiveState = useCallback((liveState: CutterLiveState) => {
+    setCutTaskStates(liveState.taskStates || {});
+    setTableSavedLayouts(liveState.savedLayouts || {});
+    setTableBaselines(liveState.baselineMeters || {});
+    setBatchItems(liveState.batchItems || []);
+    setOrderRollOverrides(liveState.orderRollOverrides || {});
+    setTaskRollOverrides(liveState.taskRollOverrides || {});
+    setCustomOrderIds(liveState.customTaskOrder || []);
+    setLockedOrderQueueIds(liveState.lockedOrderQueueIds || []);
+    if (Array.isArray(liveState.cutterNotices)) setCutterNotices(liveState.cutterNotices);
+    if (liveState.pendingPartialSplitRequest !== undefined) {
+      setPendingPartialSplitRequest(liveState.pendingPartialSplitRequest);
+    }
+    if (liveState.pendingPlanRequest !== undefined) {
+      setPendingPlanRequest(liveState.pendingPlanRequest);
+    }
+    if (liveState.pendingRemnantAudits) {
+      setPendingRemnantAudits(liveState.pendingRemnantAudits);
+    }
+    setUnlockedForRevision(liveState.unlockedForRevision || {});
+
+    if (liveState.bufferedPiecesByRoll) {
+      setTableBufferedPieces(liveState.bufferedPiecesByRoll);
+    } else if (liveState.bufferedPiecesByFabric) {
+      setTableBufferedPieces(liveState.bufferedPiecesByFabric);
+    } else if (Array.isArray(liveState.bufferedPieces)) {
+      const rollKey = liveState.activeRollName || 'default';
+      setTableBufferedPieces((prev) => ({
+        ...prev,
+        [rollKey]: liveState.bufferedPieces || [],
+      }));
+    }
+
+    if (liveState.defectsByRoll) {
+      setTableDefects(liveState.defectsByRoll as any);
+    } else if (Array.isArray(liveState.defects) && liveState.defects.length > 0) {
+      const rollKey = liveState.activeRollName;
+      if (rollKey) {
+        setTableDefects((prev) => ({ ...prev, [rollKey]: liveState.defects as any }));
+      }
+    }
+  }, []);
 
   const loadCutterStock = (force = false) => {
     (async () => {
+      const curTableId = activeTableIdRef.current;
       const pulse = !force && api.getSyncPulse ? await api.getSyncPulse() : null;
       const needStock = force || !pulse || pulse.stock !== lastCutterPulseRef.current.stock;
       const needActs = force || !pulse || pulse.acts !== lastCutterPulseRef.current.acts;
+      const tablePulse = curTableId ? pulse?.tables?.[curTableId] || '' : '';
+      const needTableState =
+        !force &&
+        Boolean(curTableId) &&
+        Date.now() - lastLocalSaveRef.current > 2500 &&
+        (!pulse || tablePulse !== lastCutterPulseRef.current.tablePulse);
 
       if (needStock) {
         const [detailed, general] = await Promise.all([api.getDetailedStock(), api.getStock()]);
@@ -154,8 +225,14 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
         const cutIds = await api.fetchCutTaskIds();
         if (Array.isArray(cutIds)) setBafCutTaskIds(cutIds);
       }
+      if (needTableState && curTableId) {
+        const remote = await api.getCutterLiveState(curTableId);
+        if (remote && Date.now() - lastLocalSaveRef.current > 2500) {
+          applyRemoteLiveState(remote);
+        }
+      }
       if (pulse) {
-        lastCutterPulseRef.current = { stock: pulse.stock, acts: pulse.acts };
+        lastCutterPulseRef.current = { stock: pulse.stock, acts: pulse.acts, tablePulse };
       }
     })().catch(() => {});
   };
@@ -183,6 +260,8 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
     if (saved && tables2D.some((t) => t.id === saved)) return saved;
     return tables2D[0]?.id || 'table-2';
   });
+
+  activeTableIdRef.current = activeTableId;
 
   const { layout } = useWorkstationUILayout(activeTableId, currentSession.employee.id);
 
@@ -514,7 +593,13 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
     })[] = [];
 
     availableOrders.forEach((order) => {
-      order.products.forEach((prod) => {
+      let orderCurtainOffset = 0;
+      order.products.forEach((prod, pIdx) => {
+        const prodIdStr = String(prod.id || pIdx + 1);
+        const prodQty = Math.max(1, prod.quantity || 1);
+        const prodBaseOffset = orderCurtainOffset;
+        orderCurtainOffset += prodQty;
+
         const fabricSlots = extractProduct2DFabrics(
           prod,
           settings,
@@ -556,7 +641,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
               }]`
             : '';
 
-          for (let i = 0; i < (prod.quantity || 1); i++) {
+          for (let i = 0; i < prodQty; i++) {
             const productId = prod.id || 'item';
             const taskId = build2DTaskId(
               order.id,
@@ -598,6 +683,11 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
               plisseFoldsCount: plisseInfo.isPlisse ? plisseInfo.roundedFolds : undefined,
               plisseExactFolds: plisseInfo.isPlisse ? plisseInfo.exactFolds : undefined,
               plisseStepMm: plisseInfo.isPlisse ? plisseInfo.pleatSideMm : undefined,
+              curtainKey: `${prodIdStr}__${i}`,
+              curtainNumber: prodBaseOffset + i + 1,
+              productId: prodIdStr,
+              productItemId: prod.itemId,
+              productGroupId: prod.groupId,
             } as any);
           }
         });
@@ -654,6 +744,12 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
       const hasCutB = rawDisplayedTasks.some((t) => t.orderId === b.id && t.isCut);
       if (hasCutA && !hasCutB) return -1;
       if (!hasCutA && hasCutB) return 1;
+
+      const urgA = Boolean(a.isUrgent || a.urgentRequest?.status === 'approved' || a.sortIndex === -1);
+      const urgB = Boolean(b.isUrgent || b.urgentRequest?.status === 'approved' || b.sortIndex === -1);
+      if (urgA && !urgB) return -1;
+      if (!urgA && urgB) return 1;
+
       return 0;
     });
 
@@ -693,18 +789,11 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
       };
     });
 
-    return list.sort((a, b) => {
-      const idxA = customOrderIds.indexOf(a.id);
-      const idxB = customOrderIds.indexOf(b.id);
-      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-      if (idxA !== -1) return -1;
-      if (idxB !== -1) return 1;
-      if (a.batchWave > 0 && b.batchWave > 0 && a.batchWave !== b.batchWave) {
-        return a.batchWave - b.batchWave;
-      }
-      return b.cutHeightMm - a.cutHeightMm;
+    return sortCutTasksByQueueRules(list, tableOrders, queueConfig, {
+      mode: activeTable?.queueExecutionMode || 'optimize',
+      customOrderIds,
     });
-  }, [rawDisplayedTasks, tableOrders, customOrderIds]);
+  }, [rawDisplayedTasks, tableOrders, queueConfig, activeTable?.queueExecutionMode, customOrderIds]);
 
   const groupedByRoll = useMemo(() => {
     const map: Record<string, FabricCutTaskItem[]> = {};
@@ -799,6 +888,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
   const persistCutterStateToBas = useCallback(
     async (overrides?: Partial<CutterLiveState>) => {
       if (!activeTableId || !isStateLoadedFromBas) return;
+      lastLocalSaveRef.current = Date.now();
       const currentDefects = (tableDefects[currentRollName] || []).map((d) => ({
         id: d.id,
         stripIndex: d.stripIndex,
@@ -1114,6 +1204,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
       orderNumber: ord.orderNumber,
       stage: 'cutting_fabric',
       status: 'paused',
+      statusName: 'На паузі',
       operator: currentSession.employee.name,
       workplace: activeTable?.name || 'Стіл розкрою',
       quantity: ord.cutCountInOrder,
@@ -1209,6 +1300,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
       orderNumber: order.number,
       stage: 'cutting_fabric',
       status: 'shortage_fabric' as any,
+      statusName: 'Очікує матеріали',
       operator: currentSession.employee.name,
       workplace: activeTable?.name || 'Стіл розкрою',
       quantity: missingMeters,
@@ -1225,6 +1317,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
       orderNumber: order.number,
       stage: 'cutting_fabric',
       status: 'request_transfer' as any,
+      statusName: 'Очікує матеріали',
       operator: currentSession.employee.name,
       workplace: activeTable?.name || 'Стіл розкрою',
       quantity: neededMeters,
@@ -1242,8 +1335,12 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
 
   const handleTasksReordered = (reorderedTasks: FabricCutTaskItem[]) => {
     const reorderedIds = Array.from(new Set(reorderedTasks.map((t) => t.id)));
-    setCustomOrderIds(reorderedIds);
-    persistCutterStateToBas({ customTaskOrder: reorderedIds });
+    const reorderedSet = new Set(reorderedIds);
+    // Зберігаємо порядок інших тканин/рулонів, замінюючи лише позиції поточного списку
+    const othersPreserved = customOrderIds.filter((id) => !reorderedSet.has(id));
+    const mergedIds = [...reorderedIds, ...othersPreserved];
+    setCustomOrderIds(mergedIds);
+    persistCutterStateToBas({ customTaskOrder: mergedIds });
   };
 
   const isCurrentRollInWorkshop =
@@ -1485,12 +1582,14 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
 
   const handleConfirmDefect = async () => {
     if (!defectModalTask) return;
+    const parentOrder = orders.find((o) => o.id === defectModalTask.orderId);
     await api.sendStageEvent({
       orderId: defectModalTask.orderId,
       orderNumber: defectModalTask.orderNumber,
       itemId: defectModalTask.id,
       stage: 'cutting_fabric',
       status: 'defect',
+      statusName: parentOrder?.status || 'На паузі',
       operator: currentSession.employee.name,
       workplace: activeTable?.name || 'Стіл розкрою',
       quantity: 1,
@@ -1634,13 +1733,14 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
                   savedBaseline={tableBaselines[activeRollStorageKey] || 0}
                   savedDefects={tableDefects[activeRollStorageKey] || []}
                   bufferedPieces={tableBufferedPieces[activeRollStorageKey] || []}
+                  strictQueueOrder={activeTable?.queueExecutionMode === 'strict_queue'}
                   leftTopSlot={
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       {!isTableLockedForOperator && tables2D.length > 1 && (
                         <select
                           value={activeTable?.id || ''}
                           onChange={(e) => handleTableChange(e.target.value)}
-                          className="bg-slate-950 border border-slate-700 text-sky-400 font-bold text-xs rounded-xl px-2.5 py-1 focus:outline-none cursor-pointer"
+                          className="min-h-[42px] bg-slate-950 border border-slate-700 text-sky-400 font-bold text-xs sm:text-sm rounded-xl px-3 py-1.5 focus:outline-none cursor-pointer"
                         >
                           {tables2D.map((t) => (
                             <option key={t.id} value={t.id}>
@@ -1650,17 +1750,17 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
                         </select>
                       )}
 
-                      <div className="flex items-center bg-slate-950 p-0.5 rounded-xl border border-slate-800 gap-1">
+                      <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
                         <button
                           type="button"
                           onClick={() => {
                             setQueueMode('active');
                             setActiveFabricName('');
                           }}
-                          className={`py-1 px-2 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          className={`min-h-[42px] py-1.5 px-3 rounded-lg text-xs sm:text-sm font-bold cursor-pointer ${
                             queueMode === 'active'
                               ? 'bg-emerald-600 text-white'
-                              : 'text-slate-400 hover:text-white'
+                              : 'text-slate-300 hover:text-white'
                           }`}
                         >
                           🟢 Активні ({activeRollsCount}/{activeTasks.length})
@@ -1671,17 +1771,17 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
                             setQueueMode('shortage');
                             setActiveFabricName('');
                           }}
-                          className={`py-1 px-2 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          className={`min-h-[42px] py-1.5 px-3 rounded-lg text-xs sm:text-sm font-bold cursor-pointer ${
                             queueMode === 'shortage'
                               ? 'bg-amber-600 text-white'
-                              : 'text-slate-400 hover:text-white'
+                              : 'text-slate-300 hover:text-white'
                           }`}
                         >
                           ⏳ Дефіцит ({shortageRollsCount})
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-1 overflow-x-auto">
+                      <div className="flex items-center gap-1.5 overflow-x-auto touch-pan-x max-w-full pb-0.5">
                         {rollNames.map((name) => {
                           const count = groupedByRoll[name].length;
                           const cDone = groupedByRoll[name].filter((t) => t.isCut).length;
@@ -1695,19 +1795,19 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
                                 setActiveFabricName(name);
                                 setSelectedPhysicalRollId('');
                               }}
-                              className={`px-2.5 py-1 rounded-xl border font-black text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                              className={`min-h-[42px] px-3 py-1.5 rounded-xl border font-black text-xs sm:text-sm flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
                                 hasUrg
                                   ? 'bg-gradient-to-r from-red-600 to-amber-500 border-amber-300 text-white'
                                   : isAct
                                   ? 'bg-sky-600 border-sky-400 text-white shadow'
-                                  : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+                                  : 'bg-slate-950 border-slate-800 text-slate-200 hover:text-white'
                               }`}
                             >
                               <span>
                                 {hasUrg ? '🔥 ' : '🧵 '}
                                 {name}
                               </span>
-                              <span className="px-1.5 py-0.2 rounded bg-black/40 font-mono text-[10px]">
+                              <span className="px-2 py-0.5 rounded bg-black/40 font-mono text-xs">
                                 {cDone}/{count}
                               </span>
                             </button>
@@ -1731,14 +1831,14 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
                     />
                   }
                   rightTopSlot={
-                    <div className="flex items-center gap-1.5 bg-slate-950 px-2.5 py-1 rounded-xl border border-slate-800">
-                      <span className="text-xs text-slate-300 font-bold">
+                    <div className="flex flex-wrap items-center gap-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800">
+                      <span className="text-xs sm:text-sm text-slate-200 font-bold">
                         Під столом: <b className="text-amber-400 font-mono">{batchItems.length} шт</b>
                       </span>
                       <button
                         type="button"
                         onClick={() => setIsStackModalOpen(true)}
-                        className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-sky-300 rounded text-[11px] font-bold border border-slate-700 cursor-pointer"
+                        className="min-h-[42px] px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 rounded-xl text-xs sm:text-sm font-bold border border-slate-700 cursor-pointer"
                       >
                         👁️ Пачка
                       </button>
@@ -1746,7 +1846,7 @@ export const CutterWorkspace: React.FC<CutterWorkspaceProps> = ({
                         type="button"
                         onClick={handleTransferBatchToAssembly}
                         disabled={batchItems.length === 0 || isSubmittingBatch}
-                        className="px-2.5 py-0.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-30 text-white rounded-lg text-[11px] font-black cursor-pointer dunes-scaled-btn"
+                        className="min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-30 text-white rounded-xl text-xs sm:text-sm font-black cursor-pointer dunes-scaled-btn"
                       >
                         📦 {isSubmittingBatch ? '...' : 'Здати на збірку'}
                       </button>

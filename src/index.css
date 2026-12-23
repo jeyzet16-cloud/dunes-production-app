@@ -8,16 +8,28 @@
   --ui-btn-scale: 1;
   --ui-font-scale: 1;
   --ui-dim-scale: 1;
-  --ui-queue-card-w: 215px;
+  --ui-queue-card-w: 260px;
   --ui-pack-card-w: 340px;
-  --ui-drawer-w: 380px;
+  --ui-drawer-w: 410px;
   --ui-canvas-h: 64vh;
-  --ui-ruler-h: 76px;
+  --ui-ruler-h: 84px;
   --ui-font-family: Inter, system-ui, sans-serif;
 }
 
 body {
   font-family: var(--ui-font-family);
+}
+
+button,
+select,
+input[type="checkbox"],
+input[type="radio"] {
+  touch-action: manipulation;
+}
+
+.dunes-touch-target {
+  min-height: 44px;
+  min-width: 44px;
 }
 
 /* --- КЕРУВАННЯ ВИГЛЯДОМ ПОВЗУНКІВ ПРОКРУТКИ (СКРОЛБАРІВ) --- */
@@ -68,6 +80,14 @@ body {
   border-radius: 9999px;
 }
 
+@media (pointer: coarse) {
+  :root[data-scrollbar-mode="thin_dark"] *::-webkit-scrollbar,
+  :root[data-scrollbar-mode="thin_accent"] *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+}
+
 /* Масштабування кнопок лише всередині робочого вмісту */
 .dunes-widget-body button,
 .dunes-scaled-btn {
@@ -87,6 +107,14 @@ body {
 
 .dunes-scaled-dim {
   font-size: calc(1rem * var(--w-font-scale, var(--ui-dim-scale, 1)));
+}
+
+.dunes-widget-body .text-\[10px\] {
+  font-size: calc(0.6875rem * var(--w-font-scale, var(--ui-font-scale, 1))) !important;
+}
+
+.dunes-widget-body .text-\[11px\] {
+  font-size: calc(0.75rem * var(--w-font-scale, var(--ui-font-scale, 1))) !important;
 }
 
 .dunes-widget-body .text-xs {

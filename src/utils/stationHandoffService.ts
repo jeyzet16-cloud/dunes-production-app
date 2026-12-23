@@ -8,6 +8,8 @@ import {
   getTechnologySettings,
   getCachedCatalogItems,
   getCachedCatalogGroups,
+  getProductionWarehouseName,
+  getFinishedGoodsWarehouseName,
 } from './fabricParser';
 import {
   isStepAssignedToTable,
@@ -663,11 +665,8 @@ export async function submitConsumedMaterialsAsActsToBas(params: {
   if (!materials || materials.length === 0) return;
 
   const settings = customSettings || getTechnologySettings();
-  const prodWh =
-    settings.productionWarehouse ||
-    localStorage.getItem('dunes_production_warehouse') ||
-    'Виробництво';
-  const fgWh = settings.finishedGoodsWarehouse || prodWh;
+  const prodWh = getProductionWarehouseName(settings);
+  const fgWh = getFinishedGoodsWarehouseName(settings);
   const firstProdName = order.products?.[0]?.name || 'Виріб';
 
   for (let idx = 0; idx < materials.length; idx++) {
@@ -723,8 +722,12 @@ export async function clearOrderStaleTableStatesInBas(
   customSettings?: TechnologySettings
 ): Promise<void> {
   if (!orderIds || orderIds.length === 0) return;
+  const orderIdSet = new Set(orderIds);
   const settings = customSettings || getTechnologySettings();
   const tables = settings.cuttingTables || [];
+
+  const matchesAnyOrder = (key: string) =>
+    orderIds.some((oid) => key.startsWith(`${oid}-`) || key.includes(oid));
 
   await Promise.all(
     tables.map(async (table) => {
@@ -735,22 +738,77 @@ export async function clearOrderStaleTableStatesInBas(
         let changed = false;
         const nextTaskStates = { ...(live.taskStates || {}) };
         Object.keys(nextTaskStates).forEach((k) => {
-          if (
-            orderIds.some(
-              (oid) =>
-                (k.startsWith(`${oid}-`) || k.includes(oid)) && !k.includes('__mat_')
-            )
-          ) {
+          if (matchesAnyOrder(k) && !k.includes('__mat_')) {
             delete nextTaskStates[k];
             changed = true;
           }
         });
 
         const prevBatch = live.batchItems || [];
-        const nextBatch = prevBatch.filter((b) => !orderIds.includes(b.orderId));
+        const nextBatch = prevBatch.filter((b) => !orderIdSet.has(b.orderId));
         if (nextBatch.length !== prevBatch.length) {
           changed = true;
         }
+
+        const prevLockedQueue = live.lockedOrderQueueIds || [];
+        const nextLockedQueue = prevLockedQueue.filter((oid) => !orderIdSet.has(oid));
+        if (nextLockedQueue.length !== prevLockedQueue.length) {
+          changed = true;
+        }
+
+        const prevCustomOrder = live.customTaskOrder || [];
+        const nextCustomOrder = prevCustomOrder.filter((tid) => !matchesAnyOrder(tid));
+        if (nextCustomOrder.length !== prevCustomOrder.length) {
+          changed = true;
+        }
+
+        const nextOrderRollOverrides = { ...(live.orderRollOverrides || {}) };
+        Object.keys(nextOrderRollOverrides).forEach((oid) => {
+          if (orderIdSet.has(oid)) {
+            delete nextOrderRollOverrides[oid];
+            changed = true;
+          }
+        });
+
+        const nextTaskRollOverrides = { ...(live.taskRollOverrides || {}) };
+        Object.keys(nextTaskRollOverrides).forEach((tid) => {
+          if (matchesAnyOrder(tid)) {
+            delete nextTaskRollOverrides[tid];
+            changed = true;
+          }
+        });
+
+        const nextSavedLayouts = { ...(live.savedLayouts || {}) };
+        Object.keys(nextSavedLayouts).forEach((rollKey) => {
+          const strips = nextSavedLayouts[rollKey];
+          if (!Array.isArray(strips)) return;
+          let rollChanged = false;
+          const cleanedStrips = strips
+            .map((strip) => {
+              const prevPieces = strip.pieces || [];
+              const nextPieces = prevPieces.filter(
+                (p) => !matchesAnyOrder(String(p.taskId || (p as any).task?.id || ''))
+              );
+              if (nextPieces.length !== prevPieces.length) {
+                rollChanged = true;
+              }
+              return { ...strip, pieces: nextPieces };
+            })
+            .filter(
+              (strip) =>
+                strip.pieces.length > 0 ||
+                strip.isTechnical ||
+                strip.isTechnicalDefectStrip
+            );
+          if (rollChanged) {
+            changed = true;
+            if (cleanedStrips.length > 0) {
+              nextSavedLayouts[rollKey] = cleanedStrips;
+            } else {
+              delete nextSavedLayouts[rollKey];
+            }
+          }
+        });
 
         if (changed) {
           await api.saveCutterLiveState({
@@ -758,6 +816,11 @@ export async function clearOrderStaleTableStatesInBas(
             tableId: table.id,
             taskStates: nextTaskStates,
             batchItems: nextBatch,
+            lockedOrderQueueIds: nextLockedQueue,
+            customTaskOrder: nextCustomOrder,
+            orderRollOverrides: nextOrderRollOverrides,
+            taskRollOverrides: nextTaskRollOverrides,
+            savedLayouts: nextSavedLayouts,
             lastUpdated: new Date().toISOString(),
           });
         }

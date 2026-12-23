@@ -12,7 +12,12 @@ import type {
 } from '../../types/domain';
 import type { AuthSession } from '../../types/auth';
 import type { Linear1DCutTask } from '../../utils/materialDimensionsResolver';
-import { getTechnologySettings, getCachedCatalogItems } from '../../utils/fabricParser';
+import {
+  getTechnologySettings,
+  getCachedCatalogItems,
+  BAS_SETTINGS_UPDATED_EVENT,
+  BAS_CATALOG_UPDATED_EVENT,
+} from '../../utils/fabricParser';
 import { getCurrentSession } from '../../utils/authManager';
 import {
   AssemblyQueueDrawer,
@@ -51,9 +56,33 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
   onOrderReady,
   onRefreshOrders,
 }) => {
-  const settings: TechnologySettings = getTechnologySettings();
-  const catalogItems = getCachedCatalogItems();
+  const [settingsVersion, setSettingsVersion] = useState(0);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  const settings: TechnologySettings = useMemo(
+    () => getTechnologySettings(),
+    [settingsVersion]
+  );
+  const catalogItems = useMemo(() => getCachedCatalogItems(), [catalogVersion]);
   const currentSession = propSession || getCurrentSession();
+
+  useEffect(() => {
+    const onSettings = () => setSettingsVersion((v) => v + 1);
+    const onCatalog = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+    window.addEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    return () => {
+      window.removeEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+      window.removeEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    };
+  }, []);
+
+  const orderStatusById = useMemo(() => {
+    const map: Record<string, string> = {};
+    orders.forEach((o) => {
+      map[o.id] = o.status;
+    });
+    return map;
+  }, [orders]);
 
   const tables1D = useMemo(() => {
     const all = (settings.cuttingTables || []).filter((t) => t.isActive !== false);
@@ -295,6 +324,8 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
             isCut: isCurtainTaskDone,
             isUrgent: firstTask.isUrgent,
             variant: (firstTask as any).productVariant || '',
+            curtainKey: (firstTask as any).curtainKey,
+            curtainNumber: (firstTask as any).curtainNumber,
           };
         }
       );
@@ -471,7 +502,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
             setActiveTableId(e.target.value);
             setActive1DKey('');
           }}
-          className="bg-slate-950 border border-slate-700 text-cyan-400 font-bold text-xs rounded-xl px-2.5 py-1 focus:outline-none cursor-pointer"
+          className="min-h-[42px] bg-slate-950 border border-slate-700 text-cyan-400 font-bold text-xs sm:text-sm rounded-xl px-3 py-1.5 focus:outline-none cursor-pointer"
         >
           {tables1D.map((t: CuttingTableConfig) => (
             <option key={t.id} value={t.id}>
@@ -481,14 +512,14 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
         </select>
       )}
 
-      <div className="flex items-center bg-slate-950 p-0.5 rounded-xl border border-slate-800 gap-1">
+      <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
         <button
           type="button"
           onClick={() => setFilterTab('ready')}
-          className={`py-1 px-2 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
+          className={`min-h-[42px] py-1.5 px-3 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-all ${
             filterTab === 'ready'
               ? 'bg-cyan-600 text-white'
-              : 'text-slate-400 hover:text-white'
+              : 'text-slate-300 hover:text-white'
           }`}
         >
           🟢 До порізки ({linear1DKeys.length}/{ready1DTasks.length})
@@ -496,10 +527,10 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
         <button
           type="button"
           onClick={() => setFilterTab('waiting_upstream')}
-          className={`py-1 px-2 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
+          className={`min-h-[42px] py-1.5 px-3 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-all ${
             filterTab === 'waiting_upstream'
               ? 'bg-amber-600 text-white'
-              : 'text-slate-400 hover:text-white'
+              : 'text-slate-300 hover:text-white'
           }`}
         >
           ⏳ Очікують ({waitingUpstream1DOrders.length})
@@ -507,7 +538,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
       </div>
 
       {/* Горизонтальні вкладки 1D-матеріалів */}
-      <div className="flex items-center gap-1 overflow-x-auto">
+      <div className="flex items-center gap-1.5 overflow-x-auto touch-pan-x max-w-full pb-0.5">
         {linear1DKeys.map((key: string) => {
           const items = ready1DTasks.filter((t: Linear1DCutTask) => t.fullMaterialKey === key);
           const done = items.filter((t: Linear1DCutTask) => t.isCut).length;
@@ -519,12 +550,12 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
               key={key}
               type="button"
               onClick={() => setActive1DKey(key)}
-              className={`px-2.5 py-1 rounded-xl border text-xs font-black whitespace-nowrap flex items-center gap-1.5 cursor-pointer transition-all ${
+              className={`min-h-[42px] px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-black whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer transition-all ${
                 hasUrgent
                   ? 'bg-gradient-to-r from-red-600 to-amber-500 border-amber-300 text-white'
                   : isSelected
                   ? 'bg-cyan-600 border-cyan-400 text-white shadow'
-                  : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+                  : 'bg-slate-950 border-slate-800 text-slate-200 hover:text-white'
               }`}
             >
               <span>
@@ -535,7 +566,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
                   : '🎞️ '}
                 {key}
               </span>
-              <span className="px-1.5 py-0.2 rounded bg-black/40 font-mono text-[10px]">
+              <span className="px-2 py-0.5 rounded bg-black/40 font-mono text-xs">
                 {done}/{items.length}
               </span>
             </button>
@@ -546,14 +577,14 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
   );
 
   const rightTopControls = (
-    <div className="flex items-center gap-1.5 bg-slate-950 px-2.5 py-1 rounded-xl border border-slate-800">
-      <span className="text-xs text-slate-300 font-bold">
+    <div className="flex flex-wrap items-center gap-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800">
+      <span className="text-xs sm:text-sm text-slate-200 font-bold">
         Під столом: <b className="text-amber-400 font-mono">{batchItems.length} шт</b>
       </span>
       <button
         type="button"
         onClick={() => setIsStackModalOpen(true)}
-        className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded text-[11px] font-bold border border-slate-700 cursor-pointer"
+        className="min-h-[42px] px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-xl text-xs sm:text-sm font-bold border border-slate-700 cursor-pointer"
       >
         👁️ Пачка
       </button>
@@ -561,7 +592,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
         type="button"
         disabled={batchItems.length === 0 || isSubmittingBatch}
         onClick={handleTransfer1DBatch}
-        className="px-2.5 py-0.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-30 text-white rounded-lg text-[11px] font-black cursor-pointer"
+        className="min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-30 text-white rounded-xl text-xs sm:text-sm font-black cursor-pointer"
       >
         📦 Здати далі
       </button>
@@ -588,7 +619,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
       className={`${layout.compactMode ? 'space-y-1.5' : 'space-y-2.5'} select-none`}
     >
       {queueBlockedNotice1D && (
-        <div className="p-3 bg-rose-950/80 border border-rose-500 rounded-2xl text-xs font-bold text-rose-200">
+        <div className="p-3 bg-rose-950/80 border border-rose-500 rounded-2xl text-xs sm:text-sm font-bold text-rose-200">
           ⚠️ {queueBlockedNotice1D}
         </div>
       )}
@@ -617,7 +648,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
                     {rightTopControls}
                   </div>
                   {waitingUpstream1DOrders.length === 0 ? (
-                    <div className="py-16 text-center bg-slate-900/40 rounded-2xl border border-slate-800 text-slate-500 text-sm">
+                    <div className="py-16 text-center bg-slate-900/40 rounded-2xl border border-slate-800 text-slate-400 text-sm">
                       Немає замовлень, заблокованих попередніми етапами маршруту.
                     </div>
                   ) : (
@@ -638,7 +669,7 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
                           <div className="text-xs text-slate-300">
                             Етап цього столу: <b className="text-cyan-300">{w.stepName}</b>
                           </div>
-                          <div className="p-2 bg-amber-950/50 border border-amber-700/60 rounded-xl text-[11px] text-amber-300 font-bold">
+                          <div className="p-2 bg-amber-950/50 border border-amber-700/60 rounded-xl text-xs text-amber-300 font-bold">
                             ⏳ Очікує завершення етапу: {w.waitingFor.join(', ')}
                           </div>
                         </div>
@@ -679,7 +710,16 @@ export const Workstation1DWorkspace: React.FC<Workstation1DWorkspaceProps> = ({
                   catalogItems={catalogItems}
                   warehouseStock={warehouseStock}
                   settings={settings}
-                  defaultAlgorithm={activeTable?.cutting1dAlgorithm || 'optimal'}
+                  orderStatusById={orderStatusById}
+                  defaultAlgorithm={
+                    activeTable?.queueExecutionMode === 'optimize'
+                      ? 'optimal'
+                      : activeTable?.queueExecutionMode === 'strict_queue'
+                      ? 'linear'
+                      : activeTable?.cutting1dAlgorithm === 'optimal'
+                      ? 'optimal'
+                      : 'linear'
+                  }
                   defaultBarLengthMm={activeTable?.defaultBarLengthMm || 6000}
                   sawBladeThicknessMm={
                     activeTable?.sawBladeThicknessMm ?? settings.sawBladeThicknessMm ?? 3

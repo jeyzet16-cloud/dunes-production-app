@@ -91,41 +91,41 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-700/80 px-2.5 py-1 rounded-xl text-xs">
-            <span className="text-slate-400">Кромка: ⬅</span>
+          <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-700/80 px-2.5 py-1 rounded-xl text-xs sm:text-sm min-h-[42px]">
+            <span className="text-slate-300">Кромка: ⬅</span>
             <input
               type="number"
               disabled={!canEditLayout}
               value={trimLeft}
               onChange={(e) => onLeftTrimChange(Number(e.target.value) || 0)}
-              className="w-11 bg-slate-900 text-amber-400 font-bold font-mono text-center rounded py-0.5 border border-slate-800 focus:outline-none disabled:opacity-40"
+              className="w-14 min-h-[34px] bg-slate-900 text-amber-400 font-bold font-mono text-center rounded-lg py-0.5 border border-slate-700 focus:outline-none disabled:opacity-40"
             />
             <span className="text-slate-600">|</span>
-            <span className="text-slate-400">➡</span>
+            <span className="text-slate-300">➡</span>
             <input
               type="number"
               disabled={!canEditLayout}
               value={trimRight}
               onChange={(e) => onRightTrimChange(Number(e.target.value) || 0)}
-              className="w-11 bg-slate-900 text-amber-400 font-bold font-mono text-center rounded py-0.5 border border-slate-800 focus:outline-none disabled:opacity-40"
+              className="w-14 min-h-[34px] bg-slate-900 text-amber-400 font-bold font-mono text-center rounded-lg py-0.5 border border-slate-700 focus:outline-none disabled:opacity-40"
             />
-            <span className="text-slate-400 font-mono text-[10px]">мм</span>
+            <span className="text-slate-400 font-mono text-xs">мм</span>
           </div>
 
-          <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+          <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
             <button
               type="button"
               onClick={() =>
                 onZoomChange((prev) => Math.max(0.6, Number((prev - 0.15).toFixed(2))))
               }
-              className="px-2 py-0.5 text-slate-300 hover:text-white font-black text-sm rounded hover:bg-slate-800 cursor-pointer"
+              className="min-w-[42px] min-h-[42px] text-slate-200 hover:text-white font-black text-base rounded-lg hover:bg-slate-800 cursor-pointer flex items-center justify-center"
             >
               −
             </button>
             <button
               type="button"
               onClick={onZoomReset}
-              className="px-2 py-0.5 text-xs font-mono font-bold text-sky-400 cursor-pointer"
+              className="min-h-[42px] px-2.5 text-xs sm:text-sm font-mono font-bold text-sky-400 cursor-pointer"
             >
               {Math.round(zoomScale * 100)}%
             </button>
@@ -134,7 +134,7 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
               onClick={() =>
                 onZoomChange((prev) => Math.min(1.6, Number((prev + 0.15).toFixed(2))))
               }
-              className="px-2 py-0.5 text-slate-300 hover:text-white font-black text-sm rounded hover:bg-slate-800 cursor-pointer"
+              className="min-w-[42px] min-h-[42px] text-slate-200 hover:text-white font-black text-base rounded-lg hover:bg-slate-800 cursor-pointer flex items-center justify-center"
             >
               +
             </button>
@@ -156,7 +156,7 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
               }
               onToggleDefectMode();
             }}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 dunes-scaled-btn ${
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all border flex items-center gap-1.5 dunes-scaled-btn ${
               isReadOnly
                 ? 'bg-slate-900 border-slate-800 text-slate-600 cursor-not-allowed opacity-50'
                 : isBaselineLocked && !isRevisionUnlocked
@@ -179,7 +179,7 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
           <button
             type="button"
             onClick={onToggleFullscreen}
-            className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-md shadow-sky-600/30 cursor-pointer dunes-scaled-btn"
+            className="min-h-[42px] px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 shadow-md shadow-sky-600/30 cursor-pointer dunes-scaled-btn"
           >
             <span>⛶</span>
             <span>{isFullScreenActive ? 'Згорнути' : 'На весь екран'}</span>
@@ -188,16 +188,16 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
       </div>
 
       {/* 2. Компактний буфер очікування над полотном */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-1.5 space-y-2 shadow-inner">
+      <div className="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 space-y-2 shadow-inner">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm">📦</span>
-            <span className="text-xs font-black text-white tracking-wide">
+            <span className="text-xs sm:text-sm font-black text-white tracking-wide">
               Буфер очікування ({bufferedPieces.length} шт):
             </span>
             {bufferedPieces.length === 0 && (
-              <span className="text-[11px] text-slate-400">
-                порожньо — подвійний клік по деталі або кнопка ⏳ тимчасово знімає її зі столу
+              <span className="text-xs text-slate-400">
+                порожньо — натисніть кнопку ⏳ на деталі, щоб тимчасово зняти її зі столу
               </span>
             )}
           </div>
@@ -205,14 +205,14 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
           {bufferedPieces.length > 0 &&
             otherAvailableRolls.length > 0 &&
             onTransferBufferedToRoll && (
-              <div className="flex flex-wrap items-center gap-2 bg-slate-950 border border-sky-500/60 px-2.5 py-1 rounded-xl">
-                <span className="text-[11px] font-bold text-sky-300">
+              <div className="flex flex-wrap items-center gap-2 bg-slate-950 border border-sky-500/60 px-2.5 py-1.5 rounded-xl">
+                <span className="text-xs font-bold text-sky-300">
                   🧵 Перенести буфер на:
                 </span>
                 <select
                   value={targetTransferRollId}
                   onChange={(e) => onTargetTransferRollChange(e.target.value)}
-                  className="bg-slate-900 text-white font-mono font-bold text-[11px] px-2 py-0.5 rounded-lg border border-slate-700 focus:outline-none cursor-pointer"
+                  className="min-h-[42px] bg-slate-900 text-white font-mono font-bold text-xs px-2.5 py-1 rounded-lg border border-slate-700 focus:outline-none cursor-pointer"
                 >
                   {otherAvailableRolls.map((r, idx) => {
                     const rId = getCanvasRollId(r, idx);
@@ -235,7 +235,7 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
                       false
                     );
                   }}
-                  className="px-2.5 py-1 bg-sky-700 hover:bg-sky-600 text-white rounded-lg text-[10px] font-black cursor-pointer"
+                  className="min-h-[42px] px-3 py-1.5 bg-sky-700 hover:bg-sky-600 text-white rounded-xl text-xs font-black cursor-pointer"
                 >
                   📤 Перенести всі ({bufferedPieces.length} шт)
                 </button>
@@ -251,7 +251,7 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
                       true
                     );
                   }}
-                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[10px] font-black cursor-pointer"
+                  className="min-h-[42px] px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black cursor-pointer"
                 >
                   📤 Перенести й відкрити ➔
                 </button>
@@ -285,12 +285,12 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-slate-800">
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-800">
                     <button
                       type="button"
                       disabled={isOriginalStripCut || !canEditLayout}
                       onClick={() => onRestoreToOriginalPlace(p)}
-                      className="flex-1 py-1 bg-amber-600 hover:bg-amber-500 disabled:opacity-30 text-white rounded text-[10px] font-bold cursor-pointer dunes-scaled-btn"
+                      className="flex-1 min-h-[42px] px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-30 text-white rounded-xl text-xs font-bold cursor-pointer dunes-scaled-btn"
                     >
                       ↩ На своє
                     </button>
@@ -298,7 +298,7 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
                       type="button"
                       disabled={!canEditLayout}
                       onClick={() => onRestoreToFreeSlot(p)}
-                      className="flex-1 py-1 bg-sky-600 hover:bg-sky-500 disabled:opacity-30 text-white rounded text-[10px] font-bold cursor-pointer dunes-scaled-btn"
+                      className="flex-1 min-h-[42px] px-2.5 py-1.5 bg-sky-600 hover:bg-sky-500 disabled:opacity-30 text-white rounded-xl text-xs font-bold cursor-pointer dunes-scaled-btn"
                     >
                       ⚡ У вільне
                     </button>
@@ -306,7 +306,7 @@ export const CanvasBufferPanel: React.FC<CanvasBufferPanelProps> = ({
                       type="button"
                       disabled={!canEditLayout}
                       onClick={() => onRestoreToEndOfQueue(p)}
-                      className="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-300 rounded text-[10px] font-bold cursor-pointer dunes-scaled-btn"
+                      className="min-h-[42px] px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-200 rounded-xl text-xs font-bold cursor-pointer dunes-scaled-btn"
                     >
                       🔚 В кінець
                     </button>

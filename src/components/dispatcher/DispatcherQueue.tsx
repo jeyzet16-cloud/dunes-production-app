@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import type { ProductionOrder, UserRole, ProductionRoute } from '../../types/domain';
 import { extractOrderSortAttributes } from '../../utils/orderQueueManager';
 import {
@@ -9,8 +9,22 @@ import {
 } from '../../utils/orderNumberHelper';
 import { OrderSpecificationDrawer } from './OrderSpecificationDrawer';
 import { api } from '../../api/client';
-import { getTechnologySettings, getCachedCatalogItems } from '../../utils/fabricParser';
-import { analyzeRepairOrder, resolveProductRoute, isRouteStepCompletedForOrder, areAllRouteStepsCompleted, resolveOrderInitialRouteStatus } from '../../utils/routeEngine';
+import {
+  getTechnologySettings,
+  getCachedCatalogItems,
+  getProductionWarehouseName,
+  BAS_SETTINGS_UPDATED_EVENT,
+  BAS_CATALOG_UPDATED_EVENT,
+} from '../../utils/fabricParser';
+import {
+  analyzeRepairOrder,
+  resolveProductRoute,
+  isRouteStepCompletedForOrder,
+  areAllRouteStepsCompleted,
+  areStepDependenciesMet,
+  resolveOrderInitialRouteStatus,
+  formatOrderStatusLabel,
+} from '../../utils/routeEngine';
 
 type TabStatus = 'pending' | 'in_production' | 'deficit' | 'ready';
 
@@ -28,16 +42,28 @@ interface DispatcherQueueProps {
 
 export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
   orders,
-  onMovePriority,
   onStatusChange,
   onOpenChat,
   onViewHistory,
   onCancelDuplicateInBas,
   onRefreshOrders,
 }) => {
-  // Налаштування маршрутів та каталогу для визначення етапів виробу
-  const techSettings = useMemo(() => getTechnologySettings(), []);
-  const catalogItems = useMemo(() => getCachedCatalogItems(), []);
+  // Налаштування маршрутів та каталогу для визначення етапів виробу (оновлюються з BAS)
+  const [settingsVersion, setSettingsVersion] = useState(0);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  useEffect(() => {
+    const onSettings = () => setSettingsVersion((v) => v + 1);
+    const onCatalog = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+    window.addEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    return () => {
+      window.removeEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+      window.removeEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    };
+  }, []);
+
+  const techSettings = useMemo(() => getTechnologySettings(), [settingsVersion]);
+  const catalogItems = useMemo(() => getCachedCatalogItems(), [catalogVersion]);
 
   // 4 взаємовиключні категорії на основі наявності чернетки документа «Виробництво» (СборкаЗапасов)
   const filterByTab = (o: ProductionOrder, tab: TabStatus): boolean => {
@@ -246,100 +272,100 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <button
           onClick={() => setActiveTab('pending')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+          className={`min-h-[68px] p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
             activeTab === 'pending'
               ? 'border-amber-500 bg-amber-950/40 text-amber-200 ring-2 ring-amber-500/20 shadow-lg'
               : pendingRequestsByTab.pending > 0
               ? 'border-red-500 bg-red-950/60 text-red-200 ring-2 ring-red-500/50 animate-pulse'
-              : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700'
+              : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700'
           }`}
         >
-          <div className="text-[10px] font-bold uppercase tracking-wider flex items-center justify-between">
+          <div className="text-xs font-bold uppercase tracking-wider flex items-center justify-between gap-1">
             <span>🟡 Очікують запуску</span>
             {pendingRequestsByTab.pending > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white font-black text-[9px] animate-pulse">
+              <span className="px-2 py-0.5 rounded-full bg-red-600 text-white font-black text-xs animate-pulse">
                 ⚡ {pendingRequestsByTab.pending}
               </span>
             )}
           </div>
-          <div className="text-xl font-black mt-1 text-white">{tabCounts.pending}</div>
+          <div className="text-2xl font-black mt-1 text-white">{tabCounts.pending}</div>
         </button>
 
         <button
           onClick={() => setActiveTab('in_production')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+          className={`min-h-[68px] p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
             activeTab === 'in_production'
               ? 'border-sky-500 bg-sky-950/40 text-sky-200 ring-2 ring-sky-500/20 shadow-lg'
               : pendingRequestsByTab.in_production > 0
               ? 'border-red-500 bg-red-950/60 text-red-200 ring-2 ring-red-500/50 animate-pulse'
-              : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700'
+              : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700'
           }`}
         >
-          <div className="text-[10px] font-bold uppercase tracking-wider flex items-center justify-between">
+          <div className="text-xs font-bold uppercase tracking-wider flex items-center justify-between gap-1">
             <span>⚙️ У виробництві (Цех)</span>
             {pendingRequestsByTab.in_production > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white font-black text-[9px] animate-pulse">
+              <span className="px-2 py-0.5 rounded-full bg-red-600 text-white font-black text-xs animate-pulse">
                 ⚡ {pendingRequestsByTab.in_production}
               </span>
             )}
           </div>
-          <div className="text-xl font-black mt-1 text-white">{tabCounts.in_production}</div>
+          <div className="text-2xl font-black mt-1 text-white">{tabCounts.in_production}</div>
         </button>
 
         <button
           onClick={() => setActiveTab('deficit')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+          className={`min-h-[68px] p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
             activeTab === 'deficit'
               ? 'border-rose-500 bg-rose-950/40 text-rose-200 ring-2 ring-rose-500/20 shadow-lg'
               : pendingRequestsByTab.deficit > 0
               ? 'border-red-500 bg-red-950/60 text-red-200 ring-2 ring-red-500/50 animate-pulse'
-              : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700'
+              : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700'
           }`}
         >
-          <div className="text-[10px] font-bold uppercase tracking-wider flex items-center justify-between">
+          <div className="text-xs font-bold uppercase tracking-wider flex items-center justify-between gap-1">
             <span>⚠️ Дефіцит / Пауза</span>
             {pendingRequestsByTab.deficit > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white font-black text-[9px] animate-pulse">
+              <span className="px-2 py-0.5 rounded-full bg-red-600 text-white font-black text-xs animate-pulse">
                 ⚡ {pendingRequestsByTab.deficit}
               </span>
             )}
           </div>
-          <div className="text-xl font-black mt-1 text-white">{tabCounts.deficit}</div>
+          <div className="text-2xl font-black mt-1 text-white">{tabCounts.deficit}</div>
         </button>
 
         <button
           onClick={() => setActiveTab('ready')}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+          className={`min-h-[68px] p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
             activeTab === 'ready'
               ? 'border-emerald-500 bg-emerald-950/40 text-emerald-200 ring-2 ring-emerald-500/20 shadow-lg'
-              : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700'
+              : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700'
           }`}
         >
-          <div className="text-[10px] font-bold uppercase tracking-wider">✅ Готові</div>
-          <div className="text-xl font-black mt-1 text-white">{tabCounts.ready}</div>
+          <div className="text-xs font-bold uppercase tracking-wider">✅ Готові</div>
+          <div className="text-2xl font-black mt-1 text-white">{tabCounts.ready}</div>
         </button>
       </div>
 
       {/* 2. Рядок пошуку */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-900/60 p-3 rounded-2xl border border-slate-800">
-        <div className="w-full sm:w-80">
+        <div className="w-full sm:w-96">
           <input
             type="text"
             placeholder="🔍 Пошук: № ЗК, № клієнта (4/26) або ПІБ..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+            className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-500"
           />
         </div>
 
-        <div className="flex items-center gap-3 justify-between sm:justify-end">
-          <span className="text-xs text-slate-400 font-medium">
+        <div className="flex flex-wrap items-center gap-3 justify-between sm:justify-end">
+          <span className="text-xs sm:text-sm text-slate-300 font-medium">
             Показано: <b className="text-white">{displayedOrders.length}</b>
           </span>
           <select
             value={quickSortMode}
             onChange={(e) => setQuickSortMode(e.target.value as any)}
-            className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-amber-300 font-bold cursor-pointer focus:outline-none focus:border-amber-500"
+            className="min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm text-amber-300 font-bold cursor-pointer focus:outline-none focus:border-amber-500"
             title="Швидке сортування черги"
           >
             <option value="reglament">⚙️ За регламентом</option>
@@ -348,12 +374,12 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
           </select>
 
           {(activeTab === 'in_production' || activeTab === 'pending') && (
-            <label className="flex items-center gap-2 cursor-pointer select-none text-xs text-slate-300 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 hover:border-slate-700">
+            <label className="min-h-[44px] flex items-center gap-2.5 cursor-pointer select-none text-xs sm:text-sm text-slate-200 bg-slate-950 px-3.5 py-2 rounded-xl border border-slate-700 hover:border-slate-500">
               <input
                 type="checkbox"
                 checked={clusterSameFabric}
                 onChange={(e) => setClusterSameFabric(e.target.checked)}
-                className="w-3.5 h-3.5 rounded text-amber-500 focus:ring-0 bg-slate-900 border-slate-700 cursor-pointer"
+                className="w-5 h-5 rounded text-amber-500 focus:ring-0 bg-slate-900 border-slate-600 cursor-pointer shrink-0"
               />
               <span>🧵 Дорізати на рулоні</span>
             </label>
@@ -363,7 +389,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
 
       {/* 3. Список замовлень (підтримує від 1 до 6 колонок у ряд через конструктор вигляду) */}
       {displayedOrders.length === 0 ? (
-        <div className="p-12 text-center bg-slate-900/40 rounded-2xl border border-slate-800 text-slate-500 text-sm">
+        <div className="p-12 text-center bg-slate-900/40 rounded-2xl border border-slate-800 text-slate-400 text-sm">
           Замовлень у цій категорії немає
         </div>
       ) : (
@@ -374,11 +400,18 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
             const hasPendingRequest = order.urgentRequest?.status === 'requested';
             const attrs = extractOrderSortAttributes(order);
             const repairInfo = analyzeRepairOrder(order, techSettings, catalogItems);
+            const currentStatusText = formatOrderStatusLabel(order.status || 'В роботі');
+            const rawStatusLower = (order.status || '').toLowerCase().trim();
+            const isOrderBlockedOrPaused =
+              rawStatusLower === 'на паузі' ||
+              rawStatusLower === 'на погодженні зміни' ||
+              rawStatusLower === 'очікує матеріали' ||
+              rawStatusLower.includes('дефіцит');
 
             return (
               <div
                 key={order.id}
-                className={`p-3 rounded-xl border flex flex-col justify-between transition-all min-h-[110px] ${
+                className={`p-3.5 rounded-2xl border flex flex-col justify-between transition-all min-h-[130px] gap-2 ${
                   isCancelRequested
                     ? 'border-purple-500 bg-purple-950/20 shadow-lg shadow-purple-950/30'
                     : hasPendingRequest
@@ -389,17 +422,17 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                 }`}
               >
                 <div>
-                  <div className="flex items-center justify-between gap-1 mb-1.5">
+                  <div className="flex items-center justify-between gap-1.5 mb-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-mono text-[10px] text-amber-300 bg-slate-950 px-1.5 py-0.5 rounded border border-amber-500/30 font-bold">
+                      <span className="font-mono text-xs text-amber-300 bg-slate-950 px-2 py-0.5 rounded border border-amber-500/30 font-bold">
                         #{idx + 1}
                       </span>
-                      <span className="font-mono font-black text-sky-400 text-xs">
+                      <span className="font-mono font-black text-sky-400 text-sm">
                         #{getPrimaryOrderNumber(order)}
                       </span>
                       {getSecondaryBasNumber(order) && (
                         <span
-                          className="font-mono text-[10px] text-slate-400 bg-slate-950/80 px-1.5 py-0.5 rounded border border-slate-800"
+                          className="font-mono text-xs text-slate-400 bg-slate-950/80 px-2 py-0.5 rounded border border-slate-800"
                           title="Системний номер у БАС"
                         >
                           {getSecondaryBasNumber(order)}
@@ -407,33 +440,33 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
                       {repairInfo.isRepair && (
-                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-500 text-slate-950">
+                        <span className="px-2 py-0.5 rounded text-xs font-black bg-amber-500 text-slate-950">
                           🛠️ РЕМОНТ
                         </span>
                       )}
                       {isApprovedUrgent && !isCancelRequested && (
-                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-red-600 text-white animate-pulse">
+                        <span className="px-2 py-0.5 rounded text-xs font-black bg-red-600 text-white animate-pulse">
                           ⚡ ТЕРМІНОВО
                         </span>
                       )}
                       {isCancelRequested && (
-                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-purple-600 text-white animate-pulse">
+                        <span className="px-2 py-0.5 rounded text-xs font-black bg-purple-600 text-white animate-pulse">
                           ⏳ ВІДМІНА...
                         </span>
                       )}
-                      <span className="text-[10px] text-slate-400 font-bold truncate max-w-[110px]">
+                      <span className="text-xs text-slate-300 font-bold truncate max-w-[140px]">
                         {order.customerName || 'Покупець'}
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-1 text-xs mb-2">
-                    <span className="px-1.5 py-0.5 bg-slate-950 border border-slate-800 rounded text-[11px] text-slate-300 font-mono truncate max-w-[180px]">
+                  <div className="flex items-center justify-between gap-2 text-xs mb-2">
+                    <span className="px-2 py-1 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 font-mono truncate max-w-[220px]">
                       🧵 {attrs.fabricName || 'Тканина не вказана'}
                     </span>
-                    <span className="font-mono text-[11px] text-slate-400">
+                    <span className="font-mono text-xs text-slate-300 shrink-0">
                       {order.products.length} вир.
                     </span>
                   </div>
@@ -441,12 +474,11 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                   {/* ЖИВИЙ ІНДИКАТОР ВНУТРІШНЬОГО ЕТАПУ ТА МАРШРУТУ */}
                   {(() => {
                     const assignedRoute = getRouteForOrder(order);
-                    const currentStatusText = order.status || 'В роботі';
 
                     return (
-                      <div className="mb-2 p-1.5 bg-slate-950/90 rounded-lg border border-slate-800 text-[11px] space-y-1">
+                      <div className="mb-2.5 p-2.5 bg-slate-950/90 rounded-xl border border-slate-800 text-xs space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] text-slate-400 font-semibold">
+                          <span className="text-xs text-slate-400 font-semibold">
                             {order.productionDocNumber
                               ? `📄 Виробництво #${order.productionDocNumber}:`
                               : 'Поточний стан:'}
@@ -458,21 +490,38 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
 
                         {/* Наскрізний трекер етапів (плиткою без скролбару) */}
                         {assignedRoute && assignedRoute.steps && assignedRoute.steps.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-slate-850">
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-850">
                             {assignedRoute.steps.map((step, sIdx) => {
                               const stepTitle = step.statusName || step.name;
-                              const isStepDone = isRouteStepCompletedForOrder(order,assignedRoute,step);
-                              const isStepActive =!isStepDone &&(currentStatusText.toLowerCase().includes(stepTitle.toLowerCase()) || (sIdx === 0 && order.hasProductionDoc && order.status !== 'Очікує матеріали'));
+                              const isStepDone = isRouteStepCompletedForOrder(
+                                order,
+                                assignedRoute,
+                                step,
+                                techSettings
+                              );
+                              const depsMet = areStepDependenciesMet(
+                                order,
+                                assignedRoute,
+                                step,
+                                techSettings
+                              ).ready;
+                              const statusMatches = currentStatusText
+                                .toLowerCase()
+                                .includes(stepTitle.toLowerCase());
+                              const isStepActive =
+                                !isStepDone &&
+                                !isOrderBlockedOrPaused &&
+                                (statusMatches || (Boolean(order.hasProductionDoc) && depsMet));
 
                               return (
                                 <React.Fragment key={step.id || sIdx}>
                                   <span
-                                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold whitespace-nowrap border ${
+                                    className={`px-2 py-1 rounded-lg text-xs font-mono font-bold whitespace-nowrap border ${
                                       isStepDone
                                         ? 'bg-emerald-950/80 border-emerald-600 text-emerald-300'
                                         : isStepActive
                                         ? 'bg-sky-950 border-sky-400 text-sky-200 ring-1 ring-sky-400/50 animate-pulse'
-                                        : 'bg-slate-900 border-slate-800 text-slate-500'
+                                        : 'bg-slate-900 border-slate-800 text-slate-400'
                                     }`}
                                     title={step.name}
                                   >
@@ -480,7 +529,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                                     {stepTitle}
                                   </span>
                                   {sIdx < assignedRoute.steps.length - 1 && (
-                                    <span className="text-[9px] text-slate-600">➔</span>
+                                    <span className="text-xs text-slate-500">➔</span>
                                   )}
                                 </React.Fragment>
                               );
@@ -493,17 +542,17 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
 
                   {/* Дробовий статус матеріального покриття замовлення */}
                   {order.materialCoverage && (
-                    <div className="mb-2">
+                    <div className="mb-1">
                       {order.materialCoverage.missingItems === 0 ? (
-                        <span className="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-700 text-emerald-300 font-mono font-bold text-[10px] block">
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-700 text-emerald-300 font-mono font-bold text-xs block">
                           ✓ В цеху: {order.materialCoverage.inWorkshopItems}/{order.materialCoverage.totalItems} шт
                         </span>
                       ) : order.materialCoverage.hasPartialStock ? (
-                        <span className="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500 text-amber-300 font-mono font-bold text-[10px] block">
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-950/80 border border-amber-500 text-amber-300 font-mono font-bold text-xs block">
                           ⚠️ В цеху: {order.materialCoverage.inWorkshopItems} з {order.materialCoverage.totalItems} ({order.materialCoverage.missingItems} дефіцит)
                         </span>
                       ) : (
-                        <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-700 text-rose-300 font-mono font-bold text-[10px] block">
+                        <span className="px-2.5 py-1 rounded-lg bg-rose-950/80 border border-rose-700 text-rose-300 font-mono font-bold text-xs block">
                           ❌ Дефіцит: 0/{order.materialCoverage.totalItems} в цеху
                         </span>
                       )}
@@ -512,22 +561,22 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                 </div>
 
                 {hasPendingRequest && (
-                  <div className="my-1.5 p-2 bg-amber-950/60 border border-amber-500/80 rounded-lg shadow-md">
-                    <p className="text-[10px] text-amber-200 truncate">
+                  <div className="p-2.5 bg-amber-950/60 border border-amber-500/80 rounded-xl shadow-md">
+                    <p className="text-xs text-amber-200 truncate">
                       Запит: <b>{order.urgentRequest?.requestedBy}</b> ({order.urgentRequest?.reason})
                     </p>
-                    <div className="flex gap-1.5 mt-1.5">
+                    <div className="flex gap-2 mt-2">
                       <button
                         disabled={isSubmitting}
                         onClick={() => handleApproveUrgency(order.id)}
-                        className="flex-1 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold rounded cursor-pointer transition-colors"
+                        className="flex-1 min-h-[42px] py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors"
                       >
                         ✅ Погодити ⚡
                       </button>
                       <button
                         disabled={isSubmitting}
                         onClick={() => setRejectModalOrderId(order.id)}
-                        className="px-2 py-1 bg-slate-800 hover:bg-rose-900 text-rose-300 text-[10px] rounded cursor-pointer transition-colors"
+                        className="min-h-[42px] px-3 py-1.5 bg-slate-800 hover:bg-rose-900 text-rose-200 text-xs font-bold rounded-xl cursor-pointer transition-colors"
                       >
                         ✕ Відхилити
                       </button>
@@ -536,27 +585,27 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                 )}
 
                 {isCancelRequested && (
-                  <div className="my-1.5 p-2 bg-purple-950/70 border border-purple-500/80 rounded-lg shadow-md">
+                  <div className="p-2.5 bg-purple-950/70 border border-purple-500/80 rounded-xl shadow-md">
                     <div className="flex items-center justify-between mb-1">
-                      <span className="text-[10px] font-black text-purple-300 flex items-center gap-1">
+                      <span className="text-xs font-black text-purple-300 flex items-center gap-1">
                         ⚠️ ЗАПИТ НА СКАСУВАННЯ
                       </span>
                     </div>
-                    <p className="text-[10px] text-purple-200 leading-tight">
+                    <p className="text-xs text-purple-200 leading-snug">
                       Менеджер: <b>{order.urgentRequest?.requestedBy}</b> ({order.urgentRequest?.reason})
                     </p>
-                    <div className="flex gap-1.5 mt-1.5">
+                    <div className="flex gap-2 mt-2">
                       <button
                         disabled={isSubmitting}
                         onClick={() => handleConfirmCancelUrgency(order.id)}
-                        className="flex-1 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold rounded cursor-pointer"
+                        className="flex-1 min-h-[42px] py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl cursor-pointer"
                       >
                         ✅ Зняти терміновість
                       </button>
                       <button
                         disabled={isSubmitting}
                         onClick={() => handleRejectCancelUrgency(order.id)}
-                        className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] rounded cursor-pointer"
+                        className="min-h-[42px] px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-xl cursor-pointer"
                       >
                         ✕ Залишити ⚡
                       </button>
@@ -564,11 +613,11 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                   </div>
                 )}
 
-                <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1">
+                <div className="pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       onClick={() => setSelectedOrderForSpec(order)}
-                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                      className="min-h-[42px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                     >
                       <span>📋</span>
                       <span>Склад чернетки</span>
@@ -576,7 +625,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
 
                     <button
                       onClick={() => onOpenChat(order)}
-                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-semibold cursor-pointer"
+                      className="min-w-[42px] min-h-[42px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold cursor-pointer flex items-center justify-center"
                       title="Відкрити чат"
                     >
                       💬
@@ -585,7 +634,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                     {onViewHistory && (
                       <button
                         onClick={() => onViewHistory(order)}
-                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 text-[10px] font-semibold cursor-pointer"
+                        className="min-w-[42px] min-h-[42px] rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-sm font-semibold cursor-pointer flex items-center justify-center"
                         title="Історія замовлення"
                       >
                         📜
@@ -594,7 +643,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
 
                     {(activeTab === 'pending' || order.status === 'На паузі') && (
                       repairInfo.isRepair && activeTab === 'pending' ? (
-                        <div className="flex items-center gap-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             disabled={isSubmitting}
@@ -612,8 +661,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                                     },
                                   ],
                                   operator: 'Головний Диспетчер',
-                                  productionWarehouse:
-                                    localStorage.getItem('dunes_production_warehouse') || 'Виробництво',
+                                  productionWarehouse: getProductionWarehouseName(techSettings),
                                 });
                                 if (onRefreshOrders) onRefreshOrders();
                               } catch (err: any) {
@@ -622,7 +670,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                                 setIsSubmitting(false);
                               }
                             }}
-                            className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-500 text-slate-950 text-[10px] font-black shadow cursor-pointer flex items-center gap-1"
+                            className="min-h-[42px] px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-slate-950 text-xs font-black shadow cursor-pointer flex items-center gap-1"
                             title="Підтвердити отримання виробу в цех та відправити майстру на розбірку"
                           >
                             <span>📥</span>
@@ -646,8 +694,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                                     },
                                   ],
                                   operator: 'Головний Диспетчер',
-                                  productionWarehouse:
-                                    localStorage.getItem('dunes_production_warehouse') || 'Виробництво',
+                                  productionWarehouse: getProductionWarehouseName(techSettings),
                                 });
                                 if (onRefreshOrders) onRefreshOrders();
                               } catch (err: any) {
@@ -656,7 +703,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                                 setIsSubmitting(false);
                               }
                             }}
-                            className="px-2 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-[10px] font-black shadow cursor-pointer flex items-center gap-0.5"
+                            className="min-h-[42px] px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-black shadow cursor-pointer flex items-center gap-1"
                             title="Прийняти як ТЕРМІНОВИЙ ремонт (позачерговий пріоритет)"
                           >
                             <span>⚡</span>
@@ -667,7 +714,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                         <button
                           type="button"
                           onClick={() => onStatusChange(order.id, 'В розкрої')}
-                          className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black shadow cursor-pointer flex items-center gap-1"
+                          className="min-h-[42px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow cursor-pointer flex items-center gap-1.5"
                           title="Запустити замовлення в роботу на перший етап маршруту"
                         >
                           <span>🚀</span>
@@ -679,7 +726,7 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                     {order.isDuplicate && onCancelDuplicateInBas && (
                       <button
                         onClick={() => onCancelDuplicateInBas(order.id, order.number)}
-                        className="px-1.5 py-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-[9px] font-bold cursor-pointer"
+                        className="min-h-[42px] px-3 py-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
                         title="Скасувати дубль"
                       >
                         Дубль ✕
@@ -689,11 +736,11 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
 
                   {/* Фінальне проведення випуску — централізовано через монітор закриття випуску */}
                   {order.status !== 'Готово' && areAllRouteStepsCompleted(order, techSettings) && (
-                    <div className="my-2 pt-1 border-t border-slate-800/80">
+                    <div className="w-full pt-1.5 border-t border-slate-800/80">
                       <button
                         type="button"
                         onClick={() => setSelectedOrderForSpec(order)}
-                        className="w-full py-1.5 px-3 bg-slate-800 hover:bg-slate-750 text-emerald-400 border border-emerald-600/50 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                        className="w-full min-h-[44px] py-2 px-3 bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-emerald-600/50 text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                         title="Перевірити готовність усіх виробів та провести випуск"
                       >
                         <span>📦</span>
@@ -701,23 +748,6 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
                       </button>
                     </div>
                   )}
-
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => onMovePriority(order.id, 'up')}
-                      className="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[10px] cursor-pointer"
-                      title="Вгору"
-                    >
-                      ▲
-                    </button>
-                    <button
-                      onClick={() => onMovePriority(order.id, 'down')}
-                      className="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[10px] cursor-pointer"
-                      title="Вниз"
-                    >
-                      ▼
-                    </button>
-                  </div>
                 </div>
               </div>
             );
@@ -739,19 +769,19 @@ export const DispatcherQueue: React.FC<DispatcherQueueProps> = ({
               value={rejectComment}
               onChange={(e) => setRejectComment(e.target.value)}
               rows={2}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 text-xs text-white"
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 text-xs sm:text-sm text-white"
             />
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setRejectModalOrderId(null)}
-                className="px-3 py-1 bg-slate-800 text-slate-300 rounded-lg text-xs cursor-pointer"
+                className="min-h-[42px] px-4 py-1.5 bg-slate-800 text-slate-200 rounded-xl text-xs font-bold cursor-pointer"
               >
                 Скасувати
               </button>
               <button
                 onClick={handleConfirmReject}
                 disabled={isSubmitting}
-                className="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold cursor-pointer"
+                className="min-h-[42px] px-4 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold cursor-pointer"
               >
                 Зафіксувати
               </button>

@@ -60,7 +60,7 @@ export const DepartmentManager: React.FC = () => {
   const toggleWorkstationInList = (list: string[], id: string): string[] =>
     list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
 
-  const handleCreateDept = (e: React.FormEvent) => {
+  const handleCreateDept = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDeptName.trim()) return;
 
@@ -74,28 +74,40 @@ export const DepartmentManager: React.FC = () => {
       createdAt: new Date().toISOString(),
     };
 
-    saveDepartment(newDept);
-    setDepartments(getDepartments());
-    setNewDeptName('');
-    setNewDeptWarehouse('');
-  };
-
-  const handleSaveEditedDept = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingDept || !editingDept.name.trim()) return;
-    saveDepartment(editingDept);
-    setDepartments(getDepartments());
-    setEditingDept(null);
-  };
-
-  const handleDeleteDept = (id: string) => {
-    if (confirm('Видалити цей цех?')) {
-      deleteDepartment(id);
+    try {
+      await saveDepartment(newDept);
       setDepartments(getDepartments());
+      setNewDeptName('');
+      setNewDeptWarehouse('');
+    } catch (err: any) {
+      alert(`Помилка збереження цеху в BAS: ${err?.message || err}`);
     }
   };
 
-  const handleCreateEmployee = (e: React.FormEvent) => {
+  const handleSaveEditedDept = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDept || !editingDept.name.trim()) return;
+    try {
+      await saveDepartment(editingDept);
+      setDepartments(getDepartments());
+      setEditingDept(null);
+    } catch (err: any) {
+      alert(`Помилка збереження змін цеху в BAS: ${err?.message || err}`);
+    }
+  };
+
+  const handleDeleteDept = async (id: string) => {
+    if (confirm('Видалити цей цех?')) {
+      try {
+        await deleteDepartment(id);
+        setDepartments(getDepartments());
+      } catch (err: any) {
+        alert(`Помилка видалення цеху в BAS: ${err?.message || err}`);
+      }
+    }
+  };
+
+  const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEmpName.trim() || newEmpPin.length !== 4) {
       alert('Вкажіть ПІБ працівника та 4-значний PIN-код!');
@@ -119,14 +131,18 @@ export const DepartmentManager: React.FC = () => {
       isActive: true,
     };
 
-    saveEmployee(newEmp);
-    setEmployees(getEmployees());
-    setNewEmpName('');
-    setNewEmpPin('');
-    setNewEmpWorkstationIds([]);
+    try {
+      await saveEmployee(newEmp);
+      setEmployees(getEmployees());
+      setNewEmpName('');
+      setNewEmpPin('');
+      setNewEmpWorkstationIds([]);
+    } catch (err: any) {
+      alert(`Помилка збереження працівника в BAS: ${err?.message || err}`);
+    }
   };
 
-  const handleSaveEditedEmp = (e: React.FormEvent) => {
+  const handleSaveEditedEmp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingEmp || !editingEmp.name.trim() || editingEmp.pinCode.length !== 4) {
       alert('Вкажіть ПІБ працівника та 4-значний PIN-код!');
@@ -146,20 +162,28 @@ export const DepartmentManager: React.FC = () => {
       editingEmp.role
     );
 
-    saveEmployee({
-      ...editingEmp,
-      role: effectiveRole,
-      workstationId: selectedIds[0] || undefined,
-      workstationIds: selectedIds,
-    });
-    setEmployees(getEmployees());
-    setEditingEmp(null);
+    try {
+      await saveEmployee({
+        ...editingEmp,
+        role: effectiveRole,
+        workstationId: selectedIds[0] || undefined,
+        workstationIds: selectedIds,
+      });
+      setEmployees(getEmployees());
+      setEditingEmp(null);
+    } catch (err: any) {
+      alert(`Помилка оновлення працівника в BAS: ${err?.message || err}`);
+    }
   };
 
-  const handleDeleteEmployee = (id: string) => {
+  const handleDeleteEmployee = async (id: string) => {
     if (confirm('Видалити співробітника?')) {
-      deleteEmployee(id);
-      setEmployees(getEmployees());
+      try {
+        await deleteEmployee(id);
+        setEmployees(getEmployees());
+      } catch (err: any) {
+        alert(`Помилка видалення працівника в BAS: ${err?.message || err}`);
+      }
     }
   };
 

@@ -25,6 +25,7 @@ import { RemnantsRackModal } from './RemnantsRackModal';
 import { CuttingDeviationModal } from './CuttingDeviationModal';
 import { Roll1DCuttingView } from './Roll1DCuttingView';
 import { getCurrentSession } from '../../utils/authManager';
+import { getProductionWarehouseName } from '../../utils/fabricParser';
 import { api } from '../../api/client';
 
 export type RankedLinear1DCutTask = Linear1DCutTask & {
@@ -108,6 +109,7 @@ interface Linear1DCuttingCardProps {
   onActSubmitted: () => void;
   leftTopSlot?: React.ReactNode;
   rightTopSlot?: React.ReactNode;
+  orderStatusById?: Record<string, string>;
 }
 
 export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
@@ -134,6 +136,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
   onActSubmitted,
   leftTopSlot,
   rightTopSlot,
+  orderStatusById,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -153,8 +156,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
     }
   }, []);
 
-  const algorithm: Cutting1DAlgorithm =
-    moduleType === 'roll_1d' ? 'linear' : defaultAlgorithm;
+  const algorithm: Cutting1DAlgorithm = defaultAlgorithm;
 
   const [selectedRollIndex, setSelectedRollIndex] = useState<number>(0);
   const [rackCutTaskIds, setRackCutTaskIds] = useState<Set<string>>(new Set());
@@ -290,10 +292,17 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
     [moduleType, activeTasksForLayout]
   );
 
-  const uncutRollTasks = useMemo(
-    () => (moduleType === 'roll_1d' ? activeTasksForLayout.filter((t) => !t.isCut) : []),
-    [moduleType, activeTasksForLayout]
-  );
+  const uncutRollTasks = useMemo(() => {
+    if (moduleType !== 'roll_1d') return [];
+    const list = activeTasksForLayout.filter((t) => !t.isCut);
+    if (algorithm === 'optimal') {
+      return [...list].sort((a, b) => {
+        if (a.isUrgent !== b.isUrgent) return a.isUrgent ? -1 : 1;
+        return b.lengthMm - a.lengthMm;
+      });
+    }
+    return list;
+  }, [moduleType, activeTasksForLayout, algorithm]);
 
   // Розрахунок розкладки 1D-Профілю з кишенями до та після браку
   const profileBarsResult = useMemo<Computed1DBar[]>(() => {
@@ -682,11 +691,17 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
     const sampleTask = tasks[0];
     try {
       if (sampleTask) {
+        const resolvedStatusName = entry.requiresDispatcher
+          ? 'На паузі'
+          : orderStatusById?.[sampleTask.orderId] ||
+            tableName ||
+            'В роботі';
         await api.sendStageEvent({
           orderId: sampleTask.orderId,
           orderNumber: sampleTask.orderNumber,
           stage: 'cutting_profile',
           status: 'defect',
+          statusName: resolvedStatusName,
           operator: session.employee.name,
           workplace: tableName,
           quantity: Number((addedWasteMm / 1000).toFixed(3)),
@@ -742,10 +757,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
 
     try {
       const session = getCurrentSession();
-      const targetProdWarehouse =
-        settings.productionWarehouse ||
-        localStorage.getItem('dunes_production_warehouse') ||
-        'Виробництво';
+      const targetProdWarehouse = getProductionWarehouseName(settings);
       const targetFgWarehouse = settings.finishedGoodsWarehouse || targetProdWarehouse;
 
       const defectRecords = barDefects.map((d) => ({
@@ -912,12 +924,12 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
             <button
               type="button"
               onClick={handleLockInitialPlan}
-              className="px-3 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl shadow cursor-pointer animate-pulse dunes-scaled-btn"
+              className="min-h-[44px] px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs sm:text-sm rounded-xl shadow cursor-pointer animate-pulse dunes-scaled-btn"
             >
               🔒 Зафіксувати план ({calculatedPlanMeters} м)
             </button>
           ) : (
-            <span className="px-2.5 py-1 rounded-xl bg-slate-950 border border-emerald-600/70 text-emerald-300 font-mono text-xs font-bold">
+            <span className="min-h-[44px] flex items-center px-3 py-1.5 rounded-xl bg-slate-950 border border-emerald-600/70 text-emerald-300 font-mono text-xs sm:text-sm font-bold">
               🔒 План: {savedBaselineMeters} м
               {planOverrunMeters > 0 && (
                 <b className="text-rose-400 ml-1">(+{planOverrunMeters} м)</b>
@@ -930,10 +942,10 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
           <button
             type="button"
             onClick={() => setIsRackModalOpen(true)}
-            className={`px-2.5 py-1 rounded-xl border text-xs font-bold cursor-pointer flex items-center gap-1 dunes-scaled-btn ${
+            className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer flex items-center gap-1.5 dunes-scaled-btn ${
               remnantMatches.length > 0
                 ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+                : 'bg-slate-950 border-slate-800 text-slate-200 hover:text-white'
             }`}
           >
             <span>♻️</span>
@@ -951,7 +963,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
             onClick={() =>
               isBlockedByDefect ? setIsDeviationModalOpen(true) : executeSubmit1DAct()
             }
-            className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow cursor-pointer dunes-scaled-btn ${
+            className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 shadow cursor-pointer dunes-scaled-btn ${
               isBlockedByDefect
                 ? 'bg-rose-950 text-rose-300 border border-rose-600'
                 : pendingCutTasks.length > 0 && isBaselineLocked
@@ -976,7 +988,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
           <button
             type="button"
             onClick={toggleFullscreen}
-            className="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-black cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs sm:text-sm font-black cursor-pointer"
             title="Розгорнути робочий стіл на весь екран"
           >
             ⛶ {isFullscreen ? 'Згорнути' : 'Екран'}
@@ -1125,13 +1137,13 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
                       prev ? { ...prev, isDragging: false } : null
                     );
                   }}
-                  className="relative w-full h-7 bg-slate-900 rounded-lg border border-cyan-500/50 hover:border-rose-400 cursor-crosshair flex items-center justify-between px-3 font-mono text-[10px] text-slate-400 overflow-hidden select-none touch-none"
+                  className="relative w-full h-12 bg-slate-900 rounded-xl border-2 border-cyan-500/60 hover:border-rose-400 cursor-crosshair flex items-center justify-between px-3 font-mono text-xs text-slate-300 overflow-hidden select-none touch-none"
                 >
-                  <span>0 мм (Лівий край)</span>
-                  <span className="text-rose-300 font-bold">
-                    🎯 Протягніть мишкою тут для позначення браку на хлисті #{bar.barIndex}
+                  <span>0 мм</span>
+                  <span className="text-rose-200 font-bold text-center px-2">
+                    🎯 Проведіть пальцем або мишкою для позначення браку на хлисті #{bar.barIndex}
                   </span>
-                  <span>{effectiveStockLengthMm} мм (Правий край)</span>
+                  <span>{effectiveStockLengthMm} мм</span>
 
                   {activeDragForBar && (
                     <div
@@ -1148,7 +1160,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
                             100
                         )}%`,
                       }}
-                      className="absolute inset-y-0 bg-rose-600/80 border-x-2 border-white flex items-center justify-center text-white font-black text-[10px]"
+                      className="absolute inset-y-0 bg-rose-600/80 border-x-2 border-white flex items-center justify-center text-white font-black text-xs"
                     >
                       ⚠️ {Math.abs(activeDragForBar.endMm - activeDragForBar.startMm)} мм
                     </div>
@@ -1157,7 +1169,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
 
                 {/* Вбудована панель підтвердження браку на хлисті */}
                 {activeDragForBar && !activeDragForBar.isDragging && (
-                  <div className="p-2.5 rounded-xl bg-rose-950/50 border border-rose-500 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
                     <div className="flex items-center gap-2 font-mono">
                       <span className="text-rose-200 font-bold">
                         ⚠️ Брак на Хлисті #{bar.barIndex}:
@@ -1176,7 +1188,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
                             endMm: s + len,
                           });
                         }}
-                        className="w-20 bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-amber-300 font-black"
+                        className="w-24 min-h-[42px] bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-amber-300 font-black"
                       />
                       <span>➔</span>
                       <input
@@ -1189,7 +1201,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
                             endMm: end,
                           });
                         }}
-                        className="w-20 bg-slate-950 border border-rose-500 rounded px-2 py-0.5 text-rose-300 font-black"
+                        className="w-24 min-h-[42px] bg-slate-950 border border-rose-500 rounded-lg px-2 py-1 text-rose-300 font-black"
                       />
                       <span>мм</span>
                     </div>
@@ -1198,14 +1210,14 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
                       <button
                         type="button"
                         onClick={handleConfirmProfileBarDefect}
-                        className="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white font-black rounded-lg cursor-pointer"
+                        className="min-h-[44px] px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-black rounded-xl cursor-pointer"
                       >
                         ✓ Зафіксувати брак і перерахувати кишені хлиста
                       </button>
                       <button
                         type="button"
                         onClick={() => setBarDragDefect(null)}
-                        className="px-2.5 py-1 bg-slate-800 text-slate-300 rounded-lg font-bold cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] bg-slate-800 text-slate-200 rounded-xl font-bold cursor-pointer flex items-center justify-center"
                       >
                         ✕
                       </button>
@@ -1214,7 +1226,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
                 )}
 
                 {/* Деталі та дефекти на хлисті */}
-                <div className="w-full min-h-[100px] bg-slate-900 rounded-xl border border-slate-700 p-2 flex items-stretch gap-1.5 overflow-x-auto">
+                <div className="w-full min-h-[112px] bg-slate-900 rounded-xl border border-slate-700 p-2 flex items-stretch gap-2 overflow-x-auto touch-pan-x">
                   {bar.segments.map((seg, sIdx) => {
                     if (seg.type === 'defect' && seg.defect) {
                       const defW = Math.max(
@@ -1225,20 +1237,20 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
                         <div
                           key={`def-${seg.defect.id}-${sIdx}`}
                           style={{ width: `${defW}%` }}
-                          className="min-w-[130px] rounded-xl border-2 border-rose-500 bg-rose-950/80 flex flex-col items-center justify-between p-2 text-center font-mono text-[11px] text-rose-200"
+                          className="min-w-[140px] rounded-xl border-2 border-rose-500 bg-rose-950/80 flex flex-col items-center justify-between p-2 text-center font-mono text-xs text-rose-200"
                         >
                           <div className="flex items-center justify-between w-full">
-                            <span className="font-black text-[10px]">⚠️ БРАК</span>
+                            <span className="font-black text-xs">⚠️ БРАК</span>
                             <button
                               type="button"
                               onClick={() => handleRemoveDefectEntry(seg.defect!.id)}
-                              className="px-1.5 rounded bg-rose-800 hover:bg-rose-600 text-white font-bold cursor-pointer"
+                              className="min-w-[36px] min-h-[36px] rounded-lg bg-rose-800 hover:bg-rose-600 text-white font-bold cursor-pointer"
                             >
                               ✕
                             </button>
                           </div>
-                          <b className="text-xs text-white">{seg.lengthMm} мм</b>
-                          <span className="text-[10px] text-rose-300">
+                          <b className="text-sm text-white">{seg.lengthMm} мм</b>
+                          <span className="text-xs text-rose-300">
                             {seg.startMm} ➔ {seg.startMm + seg.lengthMm} мм
                           </span>
                         </div>
@@ -1259,7 +1271,7 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
                         key={piece.id}
                         onClick={() => handleSafePieceClick(piece.id)}
                         style={{ width: `${widthPct}%` }}
-                        className={`min-w-[160px] rounded-xl border-2 p-2.5 flex flex-col justify-between cursor-pointer transition-all ${
+                        className={`min-w-[180px] rounded-xl border-2 p-3 flex flex-col justify-between cursor-pointer transition-all ${
                           !isBaselineLocked
                             ? 'bg-slate-950/60 border-slate-800 text-slate-400 opacity-75'
                             : isCut
@@ -1269,12 +1281,12 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
                             : 'bg-slate-950 border-cyan-500/80 hover:border-cyan-400 text-white'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-mono font-black text-xs text-sky-300">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="font-mono font-black text-xs sm:text-sm text-sky-300">
                             #{piece.orderNumber}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-black bg-sky-500 text-slate-950">
-                            Шт. #{liveTask?.curtainNumber || 1}
+                          <span className="px-2 py-0.5 rounded text-xs font-mono font-black bg-emerald-500 text-slate-950">
+                            Місце #{queueRank} • Шт.#{liveTask?.curtainNumber || 1}
                           </span>
                         </div>
 
@@ -1282,12 +1294,12 @@ export const Linear1DCuttingCard: React.FC<Linear1DCuttingCardProps> = ({
                           <div className="font-mono font-black text-amber-300 leading-tight dunes-scaled-dim">
                             {piece.lengthMm} мм
                           </div>
-                          <div className="text-[10px] text-slate-300 truncate">
+                          <div className="text-xs text-slate-300 truncate">
                             {liveTask?.productName || ''}
                           </div>
                         </div>
 
-                        <div className="pt-1 border-t border-white/10 text-[10px] font-bold">
+                        <div className="pt-1.5 border-t border-white/10 text-xs font-bold">
                           {isCut ? (
                             <span className="text-emerald-300 font-black">
                               ✓ У стопці #{queueRank}

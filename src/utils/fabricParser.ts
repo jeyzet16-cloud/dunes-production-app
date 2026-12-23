@@ -15,9 +15,22 @@ import {
   getRouteMaterialFolderSets,
 } from './routeEngine';
 
-const STORAGE_KEY = 'dunes_technology_settings';
-const CATALOG_ITEMS_KEY = 'dunes_catalog_items';
-const CATALOG_GROUPS_KEY = 'dunes_catalog_groups';
+export const BAS_SETTINGS_UPDATED_EVENT = 'dunes_bas_settings_updated';
+export const BAS_CATALOG_UPDATED_EVENT = 'dunes_bas_catalog_updated';
+
+const LEGACY_BUSINESS_STORAGE_KEYS = [
+  'dunes_technology_settings',
+  'dunes_catalog_items',
+  'dunes_catalog_groups',
+  'dunes_production_warehouse',
+  'dunes_finished_goods_warehouse',
+  'dunes_production_queue_custom_v3',
+  'dunes_departments_v1',
+  'dunes_employees_v1',
+  'dunes_ui_layouts_map_v1',
+  'dunes_ui_layout_configs_v2',
+  'dunes_orders_overrides_v1',
+];
 
 const defaultSettings: TechnologySettings = {
   productionWarehouse: '',
@@ -38,6 +51,35 @@ const defaultSettings: TechnologySettings = {
 };
 
 let inMemorySettingsCache: TechnologySettings | null = null;
+let inMemoryCatalogItems: CatalogItem[] = [];
+let inMemoryCatalogGroups: CatalogGroup[] = [];
+
+export function clearLegacyBusinessLocalStorage(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  for (const key of LEGACY_BUSINESS_STORAGE_KEYS) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {}
+  }
+}
+
+export function setCachedCatalogData(items: CatalogItem[], groups: CatalogGroup[]): void {
+  inMemoryCatalogItems = Array.isArray(items) ? items : [];
+  inMemoryCatalogGroups = Array.isArray(groups) ? groups : [];
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(BAS_CATALOG_UPDATED_EVENT));
+  }
+}
+
+export function getProductionWarehouseName(customSettings?: TechnologySettings): string {
+  const s = customSettings || getTechnologySettings();
+  return (s.productionWarehouse || '').trim() || 'Виробництво';
+}
+
+export function getFinishedGoodsWarehouseName(customSettings?: TechnologySettings): string {
+  const s = customSettings || getTechnologySettings();
+  return (s.finishedGoodsWarehouse || '').trim() || getProductionWarehouseName(s);
+}
 
 export function normalizeText(text: string): string {
   if (!text) return '';
@@ -83,22 +125,10 @@ export function buildGroupBreadcrumbs(groups: CatalogGroup[]): Map<string, strin
 }
 
 export function getTechnologySettings(): TechnologySettings {
-  if (inMemorySettingsCache) {
-    return inMemorySettingsCache;
-  }
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    const parsed: TechnologySettings = saved
-      ? { ...defaultSettings, ...JSON.parse(saved) }
-      : defaultSettings;
-    inMemorySettingsCache = parsed;
-    return parsed;
-  } catch {
-    return defaultSettings;
-  }
+  return inMemorySettingsCache || defaultSettings;
 }
 
-// Завантаження маршрутів із бази BAF
+// Завантаження маршрутів із бази BAF (виключно в оперативну пам'ять без localStorage)
 export async function syncTechnologySettingsFromBas(): Promise<TechnologySettings> {
   try {
     const data = await api.getRoutingSettings();
@@ -108,7 +138,9 @@ export async function syncTechnologySettingsFromBas(): Promise<TechnologySetting
         ...data,
       };
       inMemorySettingsCache = merged;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(BAS_SETTINGS_UPDATED_EVENT));
+      }
       return merged;
     }
   } catch (err) {
@@ -117,20 +149,17 @@ export async function syncTechnologySettingsFromBas(): Promise<TechnologySetting
   return getTechnologySettings();
 }
 
-// Збереження маршрутів безпосередньо в базу BAF
+// Збереження маршрутів безпосередньо в базу BAF (спочатку сервер, потім пам'ять)
 export async function saveTechnologySettingsToBas(settings: TechnologySettings): Promise<void> {
-  inMemorySettingsCache = settings;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   await api.saveRoutingSettings(settings);
+  inMemorySettingsCache = settings;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(BAS_SETTINGS_UPDATED_EVENT));
+  }
 }
 
 export function getCachedCatalogItems(): CatalogItem[] {
-  try {
-    const saved = localStorage.getItem(CATALOG_ITEMS_KEY);
-    return saved ? JSON.parse(saved) : [];
-  } catch {
-    return [];
-  }
+  return inMemoryCatalogItems;
 }
 
 export function parseFabricFromVariant(
@@ -205,7 +234,8 @@ export function parseFabricFromVariant(
   if (!effectiveVariant) return null;
   const cleanRaw = effectiveVariant.replace(/^\s*\(\|\)\s*$/g, '').trim();
 
-  const tailRegex = /\s+(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d+)?)(?:\s+(ліве|праве|левое|правое))?\s*$/i;
+  const tailRegex =
+    /\s+(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d+)?)(?:\s+(?:ліве|праве|левое|правое|центр|л|п|[тt]\d+))*\s*$/i;
   const tailMatch = cleanRaw.match(tailRegex);
 
   if (!tailMatch || tailMatch.index === undefined) {
@@ -350,12 +380,7 @@ export function resolveOrderRouteStepStatus(
 }
 
 export function getCachedCatalogGroups(): CatalogGroup[] {
-  try {
-    const saved = localStorage.getItem(CATALOG_GROUPS_KEY);
-    return saved ? JSON.parse(saved) : [];
-  } catch {
-    return [];
-  }
+  return inMemoryCatalogGroups;
 }
 
 export function isMaterialChangeForFabric(

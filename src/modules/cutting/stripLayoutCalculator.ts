@@ -66,6 +66,7 @@ interface CalculateStripLayoutOptions {
   defects: FabricDefectZone[];
   lockedStrips: SavedStripLayout[] | null;
   bufferedTaskIds: string[];
+  strictQueueOrder?: boolean;
 }
 
 export function calculateStripLayout({
@@ -79,6 +80,7 @@ export function calculateStripLayout({
   defects,
   lockedStrips,
   bufferedTaskIds,
+  strictQueueOrder = false,
 }: CalculateStripLayoutOptions): CutStrip[] {
   if (!allTasks || allTasks.length === 0) return [];
 
@@ -284,7 +286,8 @@ export function calculateStripLayout({
       let curX = usableLeft;
       const nextQueue: FabricCutTaskItem[] = [];
 
-      for (const t of unplacedTasks) {
+      for (let i = 0; i < unplacedTasks.length; i++) {
+        const t = unplacedTasks[i];
         const pW = t.isRotated90 ? t.cutHeightMm : t.cutWidthMm;
         const pH = t.isRotated90 ? t.cutWidthMm : t.cutHeightMm;
         const heightDelta = maxH > 0 ? Math.abs(maxH - pH) : 0;
@@ -298,6 +301,10 @@ export function calculateStripLayout({
           curX += pW + 10;
           if (pH > maxH) maxH = pH;
         } else {
+          if (strictQueueOrder) {
+            nextQueue.push(...unplacedTasks.slice(i));
+            break;
+          }
           nextQueue.push(t);
         }
       }
@@ -339,7 +346,8 @@ export function calculateStripLayout({
       let leftCurX = usableLeft;
       let rightCurX = rightPocketStart;
 
-      for (const t of unplacedTasks) {
+      for (let i = 0; i < unplacedTasks.length; i++) {
+        const t = unplacedTasks[i];
         const pW = t.isRotated90 ? t.cutHeightMm : t.cutWidthMm;
         const pH = t.isRotated90 ? t.cutWidthMm : t.cutHeightMm;
         let placed = false;
@@ -356,7 +364,13 @@ export function calculateStripLayout({
           }
         }
 
-        if (!placed) nextQueue.push(t);
+        if (!placed) {
+          if (strictQueueOrder) {
+            nextQueue.push(...unplacedTasks.slice(i));
+            break;
+          }
+          nextQueue.push(t);
+        }
       }
 
       unplacedTasks = nextQueue;
@@ -407,7 +421,8 @@ export function calculateStripLayout({
     let maxH = 0;
     const remainingQueue: FabricCutTaskItem[] = [];
 
-    for (const task of unplacedTasks) {
+    for (let i = 0; i < unplacedTasks.length; i++) {
+      const task = unplacedTasks[i];
       const pieceW = task.isRotated90 ? task.cutHeightMm : task.cutWidthMm;
       const pieceH = task.isRotated90 ? task.cutWidthMm : task.cutHeightMm;
       let placed = false;
@@ -432,7 +447,13 @@ export function calculateStripLayout({
         }
       }
 
-      if (!placed) remainingQueue.push(task);
+      if (!placed) {
+        if (strictQueueOrder) {
+          remainingQueue.push(...unplacedTasks.slice(i));
+          break;
+        }
+        remainingQueue.push(task);
+      }
     }
 
     if (stripPieces.length === 0 && unplacedTasks.length > 0) {

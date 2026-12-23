@@ -78,6 +78,7 @@ interface InteractiveCuttingCanvasProps {
     meta?: ActionWithReasonMeta
   ) => void;
   onPlanLengthCalculated?: (meters: number, strips?: CutStrip[]) => void;
+  strictQueueOrder?: boolean;
 }
 
 interface DragState {
@@ -126,6 +127,7 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
   onRequestDefectUnlock,
   onToggleRotate,
   onPlanLengthCalculated,
+  strictQueueOrder = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -255,6 +257,7 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
       defects,
       lockedStrips,
       bufferedTaskIds,
+      strictQueueOrder,
     });
   }, [
     activeTasks,
@@ -268,6 +271,7 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
     defects,
     lockedStrips,
     bufferedTaskIds,
+    strictQueueOrder,
   ]);
 
   const handleSendToBufferWithMeta = (
@@ -304,52 +308,49 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
       .concat(newPiece);
     saveBufferedPiecesState(updated);
 
-    setLockedStrips((prevLocked: any[] | null) => {
-      const baseStrips = prevLocked || strips;
-      const usableLeft = trimLeft;
-      const usableRight = rollWidthMm - trimRight;
+    const baseStrips = lockedStrips || strips;
+    const usableLeft = trimLeft;
+    const usableRight = rollWidthMm - trimRight;
 
-      const compacted: SavedStripLayout[] = baseStrips.map((strip: any) => {
-        const remainingPieces = (strip.pieces || []).filter(
-          (p: any) => p.taskId !== task.id && p.task?.id !== task.id
-        );
-        let curX = usableLeft;
-        const piecesWithNewPos = remainingPieces.map((p: any) => {
-          const px = curX;
-          curX += p.widthMm + 10;
-          return { ...p, xMm: px };
-        });
-
-        const lastPiece = piecesWithNewPos[piecesWithNewPos.length - 1];
-        const remnantStartX = lastPiece
-          ? lastPiece.xMm + lastPiece.widthMm + 10
-          : usableLeft;
-        const remnantWidthMm = Math.max(0, usableRight - remnantStartX);
-
-        return {
-          ...strip,
-          pieces: piecesWithNewPos,
-          remnantStartX,
-          remnantWidthMm,
-          remnants:
-            remnantWidthMm >= 20
-              ? [
-                  {
-                    xMm: remnantStartX,
-                    widthMm: remnantWidthMm,
-                    label:
-                      remainingPieces.length === 0
-                        ? `Порожня смуга: ${remnantWidthMm} мм`
-                        : `Залишок: ${remnantWidthMm} мм`,
-                  },
-                ]
-              : [],
-        };
+    const compacted: SavedStripLayout[] = baseStrips.map((strip: any) => {
+      const remainingPieces = (strip.pieces || []).filter(
+        (p: any) => p.taskId !== task.id && p.task?.id !== task.id
+      );
+      let curX = usableLeft;
+      const piecesWithNewPos = remainingPieces.map((p: any) => {
+        const px = curX;
+        curX += p.widthMm + 10;
+        return { ...p, xMm: px };
       });
 
-      saveLockedLayout(compacted);
-      return compacted;
+      const lastPiece = piecesWithNewPos[piecesWithNewPos.length - 1];
+      const remnantStartX = lastPiece
+        ? lastPiece.xMm + lastPiece.widthMm + 10
+        : usableLeft;
+      const remnantWidthMm = Math.max(0, usableRight - remnantStartX);
+
+      return {
+        ...strip,
+        pieces: piecesWithNewPos,
+        remnantStartX,
+        remnantWidthMm,
+        remnants:
+          remnantWidthMm >= 20
+            ? [
+                {
+                  xMm: remnantStartX,
+                  widthMm: remnantWidthMm,
+                  label:
+                    remainingPieces.length === 0
+                      ? `Порожня смуга: ${remnantWidthMm} мм`
+                      : `Залишок: ${remnantWidthMm} мм`,
+                },
+              ]
+            : [],
+      };
     });
+
+    saveLockedLayout(compacted);
   };
 
   const handleInsertStrip = (
@@ -579,8 +580,8 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
 
     const usableLeft = trimLeft;
     const usableRight = rollWidthMm - trimRight;
-    const w = movingTask.cutWidthMm;
-    const h = movingTask.cutHeightMm;
+    const w = movingTask.isRotated90 ? movingTask.cutHeightMm : movingTask.cutWidthMm;
+    const h = movingTask.isRotated90 ? movingTask.cutWidthMm : movingTask.cutHeightMm;
 
     const withoutTask = strips.map((strip: any) => ({
       ...strip,
@@ -588,6 +589,12 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
         (p: any) => (p.task?.id || p.taskId) !== taskId
       ),
     }));
+
+    const originalTargetStrip = withoutTask.find((s: any) => s.id === targetStripId);
+    const prevLastPiece =
+      originalTargetStrip && originalTargetStrip.pieces.length > 0
+        ? originalTargetStrip.pieces[originalTargetStrip.pieces.length - 1]
+        : null;
 
     const updated = withoutTask
       .map((strip: any) => {
@@ -732,18 +739,15 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
     saveLockedLayout(toSave);
 
     const remainingTasks = tasks.filter((t: any) => t.id !== taskId);
-    const targetStripObj = updated.find((s: any) => s.id === targetStripId);
-    const lastPiece =
-      targetStripObj?.pieces[targetStripObj.pieces.length - 1];
-    const insertIdx = lastPiece
+    const insertIdx = prevLastPiece
       ? remainingTasks.findIndex(
-          (t: any) => t.id === (lastPiece.task?.id || lastPiece.taskId)
+          (t: any) => t.id === (prevLastPiece.task?.id || prevLastPiece.taskId)
         )
       : -1;
 
     const newTasks = [...remainingTasks];
     if (insertIdx !== -1) {
-      newTasks.splice(insertIdx, 0, movingTask);
+      newTasks.splice(insertIdx + 1, 0, movingTask);
     } else {
       newTasks.push(movingTask);
     }
@@ -758,8 +762,8 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
 
     const usableLeft = trimLeft;
     const usableRight = rollWidthMm - trimRight;
-    const w = movingTask.cutWidthMm;
-    const h = movingTask.cutHeightMm;
+    const w = movingTask.isRotated90 ? movingTask.cutHeightMm : movingTask.cutWidthMm;
+    const h = movingTask.isRotated90 ? movingTask.cutWidthMm : movingTask.cutHeightMm;
 
     const currentList: any[] =
       lockedStrips && lockedStrips.length > 0 ? lockedStrips : strips;
@@ -898,7 +902,7 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
     const usableLeft = trimLeft;
     const usableRight = rollWidthMm - trimRight;
     const maxAllowedWidth = usableRight - usableLeft;
-    const w = movingTask.cutWidthMm;
+    const w = movingTask.isRotated90 ? movingTask.cutHeightMm : movingTask.cutWidthMm;
 
     const lastStrip = strips.length > 0 ? strips[strips.length - 1] : null;
     const isLastStripCut = Boolean(
@@ -959,6 +963,7 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
       defects: updatedDefects,
       lockedStrips: frozenCutOnly,
       bufferedTaskIds,
+      strictQueueOrder,
     });
     saveDefects(updatedDefects);
     saveLockedLayout(serializeStripsToSavedLayout(recalculated));
@@ -1484,6 +1489,7 @@ export const InteractiveCuttingCanvas: React.FC<InteractiveCuttingCanvasProps> =
       defects: updatedDefects,
       lockedStrips: frozenCutOnly,
       bufferedTaskIds,
+      strictQueueOrder,
     });
 
     saveDefects(updatedDefects);

@@ -19,7 +19,7 @@ import {
   doesItemMatchStepSelection,
 } from '../../utils/routeEngine';
 import { getCachedCatalogGroups } from '../../utils/fabricParser';
-import { loadQueueConfig, sortOrderQueue, canTakeOrderInWork } from '../../utils/orderQueueManager';
+import { useQueueConfig, sortOrderQueue, canTakeOrderInWork } from '../../utils/orderQueueManager';
 import { api } from '../../api/client';
 
 interface UseWorkstation1DParams {
@@ -73,8 +73,11 @@ export function useWorkstation1D({
 }: UseWorkstation1DParams) {
   const [active1DKey, setActive1DKey] = useState<string>('');
   const [queueBlockedNotice1D, setQueueBlockedNotice1D] = useState<string | null>(null);
-  const catalogGroups: CatalogGroup[] = useMemo(() => getCachedCatalogGroups(), []);
-  const queueConfig = useMemo(() => loadQueueConfig(), []);
+  const catalogGroups: CatalogGroup[] = useMemo(
+    () => getCachedCatalogGroups(),
+    [catalogItems, settings]
+  );
+  const queueConfig = useQueueConfig();
 
   const sortedOrders = useMemo(
     () => sortOrderQueue(orders, queueConfig),
@@ -99,7 +102,7 @@ export function useWorkstation1D({
 
   const { ready1DTasks, waitingUpstream1DOrders } = useMemo(() => {
     const tasksList: Array<
-      Linear1DCutTask & { queueRank: number; curtainNumber?: number; productVariant?: string }
+      Linear1DCutTask & { queueRank: number; curtainNumber?: number; curtainKey?: string; productVariant?: string }
     > = [];
     const waitingOrders: Array<{
       orderId: string;
@@ -116,8 +119,7 @@ export function useWorkstation1D({
       return { ready1DTasks: tasksList, waitingUpstream1DOrders: waitingOrders };
     }
 
-    sortedOrders.forEach((order, orderQueueIdx) => {
-      const orderQueueRank = orderQueueIdx + 1;
+    sortedOrders.forEach((order) => {
       const rawStatus = (order.status || '').toLowerCase().trim();
       if (
         order.isProductionPosted ||
@@ -146,7 +148,8 @@ export function useWorkstation1D({
 
       let orderCurtainOffset = 0;
 
-      order.products.forEach((prod) => {
+      order.products.forEach((prod, pIdx) => {
+        const prodIdStr = String(prod.id || pIdx + 1);
         const prodQty = Math.max(1, prod.quantity || 1);
         const route = resolveProductRoute(
           prod,
@@ -324,7 +327,8 @@ export function useWorkstation1D({
               isCut,
               isSubmittedToBas: isSubmitted,
               moduleType: matchedModuleType,
-              queueRank: orderQueueRank,
+              queueRank: 0,
+              curtainKey: `${prodIdStr}__${curtainIndexInProd}`,
               curtainNumber: curtainNum,
               stripsCountForCurtain: stripsPerCurtain,
               totalComponentMeters: Number((rawTotalQty / prodQty).toFixed(3)),
@@ -336,7 +340,7 @@ export function useWorkstation1D({
       });
     });
 
-    sortedOrders.forEach((order, orderQueueIdx) => {
+    sortedOrders.forEach((order) => {
       (order.activeRecuts || []).forEach((recut) => {
         if (recut.status !== 'pending_recut') return;
         const isForThis1DTable =
@@ -369,15 +373,30 @@ export function useWorkstation1D({
           isCut,
           isSubmittedToBas: isSubmitted,
           moduleType: recut.targetType === 'roll_1d' ? 'roll_1d' : 'profile_1d',
-          queueRank: recut.queueRank || orderQueueIdx + 1,
+          queueRank: 0,
+          curtainKey: recut.pieceIndex !== undefined ? `recut__${recut.pieceIndex}` : undefined,
           curtainNumber: (recut.pieceIndex || 0) + 1,
         });
       });
     });
 
+    // Сортуємо задачі (термінові першими) та призначаємо локальний ранг 1, 2, 3... суворо для ЦЬОГО столу
     tasksList.sort((a, b) => {
       if (a.isUrgent !== b.isUrgent) return a.isUrgent ? -1 : 1;
+      const idxA = sortedOrders.findIndex((o) => o.id === a.orderId);
+      const idxB = sortedOrders.findIndex((o) => o.id === b.orderId);
+      if (idxA !== idxB) return idxA - idxB;
       return 0;
+    });
+
+    const tableOrderRankMap = new Map<string, number>();
+    let rankCounter = 0;
+    tasksList.forEach((t) => {
+      if (!tableOrderRankMap.has(t.orderId)) {
+        rankCounter += 1;
+        tableOrderRankMap.set(t.orderId, rankCounter);
+      }
+      t.queueRank = tableOrderRankMap.get(t.orderId) || 1;
     });
 
     return { ready1DTasks: tasksList, waitingUpstream1DOrders: waitingOrders };

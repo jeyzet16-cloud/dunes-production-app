@@ -11,8 +11,15 @@ import type {
   GroupedMaterialStock,
 } from '../types/domain';
 import { BAS_BASE_URL, BAS_AUTH_HEADER, BAS_CONFIG } from '../config';
-import { getCachedCatalogItems, getTechnologySettings } from '../utils/fabricParser';
-import { classifyMaterialByRouteFolders } from '../utils/routeEngine';
+import {
+  getCachedCatalogItems,
+  getTechnologySettings,
+  getProductionWarehouseName,
+} from '../utils/fabricParser';
+import {
+  classifyMaterialByRouteFolders,
+  formatOrderStatusLabel,
+} from '../utils/routeEngine';
 
 export interface ConnectionStatus {
   isOnline: boolean;
@@ -115,6 +122,31 @@ export const api = {
   },
 
   async sendStageEvent(payload: ProductionStageEventPayload): Promise<{ success: boolean; eventId: string; registeredAt: string }> {
+    const rawStageKeys = new Set([
+      'cutting_fabric',
+      'cutting_profile',
+      'alignment',
+      'assembly',
+      'qa',
+      'packing',
+      'packaging',
+      'repair_disassembly',
+    ]);
+    const incomingName = (payload.statusName || '').trim();
+    let safeStatusName = incomingName;
+    if (!safeStatusName || rawStageKeys.has(safeStatusName.toLowerCase())) {
+      const evStatus = String(payload.status || '');
+      if (evStatus === 'paused') {
+        safeStatusName = 'На паузі';
+      } else if (evStatus === 'on_change_approval') {
+        safeStatusName = 'На погодженні зміни';
+      } else if (evStatus === 'shortage_fabric' || evStatus === 'request_transfer' || evStatus === 'deficit') {
+        safeStatusName = 'Очікує матеріали';
+      } else {
+        safeStatusName = formatOrderStatusLabel(payload.stage || safeStatusName);
+      }
+    }
+
     const response = await fetch(`${BAS_BASE_URL}/production/stage-event`, {
       method: 'POST',
       headers: {
@@ -123,6 +155,7 @@ export const api = {
       },
       body: JSON.stringify({
         ...payload,
+        statusName: safeStatusName,
         eventId: payload.eventId || crypto.randomUUID(),
       }),
     });
@@ -217,10 +250,7 @@ export const api = {
   },
 
   async createBatchStockTransfer(transfers: StockTransferTask[]): Promise<void> {
-    const targetProductionWarehouse =
-      getTechnologySettings().productionWarehouse ||
-      localStorage.getItem('dunes_production_warehouse') ||
-      'Цех';
+    const targetProductionWarehouse = getProductionWarehouseName();
 
     const bySource = new Map<string, Array<{ material_name: string; transfer_qty: number; unit: string }>>();
     transfers.forEach((t) => {
@@ -432,6 +462,42 @@ export const api = {
         products: (order.products || []).map((prod: any) => {
           const prodQty = prod.quantity || 1;
 
+          const rawAttrs =
+            prod.spec_attributes ||
+            prod.properties ||
+            prod.attributes ||
+            prod.additional_attributes ||
+            prod.characteristic_attributes;
+          const specAttributes: Array<{ name: string; value: string | number }> | undefined =
+            Array.isArray(rawAttrs) && rawAttrs.length > 0
+              ? rawAttrs
+                  .map((a: any) => ({
+                    name: String(a?.name || a?.property || a?.Свойство || '').trim(),
+                    value: a?.value ?? a?.Значение ?? '',
+                  }))
+                  .filter((a) => Boolean(a.name))
+              : undefined;
+
+          const rawParamsObj =
+            prod.characteristic_params || prod.spec_params || prod.params;
+          const characteristicParams: Record<string, string | number> = {};
+          if (rawParamsObj && typeof rawParamsObj === 'object' && !Array.isArray(rawParamsObj)) {
+            Object.entries(rawParamsObj).forEach(([k, v]) => {
+              if (typeof v === 'string' || typeof v === 'number') {
+                characteristicParams[k] = v;
+              }
+            });
+          }
+          if (prod.width_mm !== undefined && prod.width_mm !== null && prod.width_mm !== '') {
+            characteristicParams.width_mm = Number(prod.width_mm);
+          }
+          if (prod.height_mm !== undefined && prod.height_mm !== null && prod.height_mm !== '') {
+            characteristicParams.height_mm = Number(prod.height_mm);
+          }
+          if (prod.system_color) characteristicParams.system_color = String(prod.system_color);
+          if (prod.control_type) characteristicParams.control_type = String(prod.control_type);
+          if (prod.fabric_name) characteristicParams.fabric_name = String(prod.fabric_name);
+
           return {
             id: String(prod.id),
             itemId: prod.item_id ? String(prod.item_id) : undefined,
@@ -446,6 +512,9 @@ export const api = {
             fabricStatus: prod.fabricStatus || 'pending',
             profileStatus: prod.profileStatus || 'pending',
             assemblyStatus: prod.assemblyStatus || 'blocked',
+            specAttributes,
+            characteristicParams:
+              Object.keys(characteristicParams).length > 0 ? characteristicParams : undefined,
             components: (prod.components || prod.items || []).map((comp: any) => {
               const itemCategory = classifyMaterialByRouteFolders({
                 itemId: comp.item_id ? String(comp.item_id) : undefined,
@@ -482,11 +551,9 @@ export const api = {
     const rawStock = await fetchRawStockShared();
 
     const techSettings = getTechnologySettings();
-    const targetProductionWarehouse = (
-      techSettings.productionWarehouse ||
-      localStorage.getItem('dunes_production_warehouse') ||
-      ''
-    ).trim().toLowerCase();
+    const targetProductionWarehouse = (techSettings.productionWarehouse || '')
+      .trim()
+      .toLowerCase();
 
     const catalogItems = getCachedCatalogItems();
 
@@ -570,11 +637,9 @@ export const api = {
     const rawStock = await fetchRawStockShared();
 
     const techSettings = getTechnologySettings();
-    const targetProductionWarehouse = (
-      techSettings.productionWarehouse ||
-      localStorage.getItem('dunes_production_warehouse') ||
-      ''
-    ).trim().toLowerCase();
+    const targetProductionWarehouse = (techSettings.productionWarehouse || '')
+      .trim()
+      .toLowerCase();
 
     const catalogItems = getCachedCatalogItems();
 
@@ -827,10 +892,7 @@ export const api = {
   },
 
   async verifyCuttingActInBas(actId: string, customWarehouse?: string): Promise<void> {
-    const targetWarehouse =
-      customWarehouse ||
-      localStorage.getItem('dunes_production_warehouse') ||
-      'Виробництво';
+    const targetWarehouse = customWarehouse || getProductionWarehouseName();
 
     const response = await fetch(`${BAS_BASE_URL}/production/acts/${actId}/verify`, {
       method: 'POST',

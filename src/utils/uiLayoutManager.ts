@@ -211,14 +211,14 @@ export const DEFAULT_UI_LAYOUT_CONFIG: WorkstationUILayoutConfig = {
   compactMode: false,
   fontFamily: 'Inter, system-ui, sans-serif',
   scrollbarMode: 'thin_dark',
-  queueCardWidthPx: 215,
+  queueCardWidthPx: 260,
   packCardWidthPx: 340,
-  drawerWidthPx: 380,
+  drawerWidthPx: 410,
   drawerPosition: 'right',
   queueStripPosition: 'top',
   queueFlowDirection: 'left_to_right',
   canvasHeightVh: 64,
-  stripRulerHeightPx: 76,
+  stripRulerHeightPx: 84,
   widgets: { ...DEFAULT_WIDGETS_MAP },
   elementStyles: {},
   sectionOrder: [
@@ -233,13 +233,14 @@ export const DEFAULT_UI_LAYOUT_CONFIG: WorkstationUILayoutConfig = {
   hiddenSections: [],
 };
 
-const STORAGE_KEY_MAP = 'dunes_ui_layout_configs_v2';
 const BAS_ROUTING_KEY = 'UI_LAYOUT_CONFIGS';
 const EVENT_NAME = 'dunes-ui-layout-changed';
 const EDIT_MODE_EVENT = 'dunes-ui-edit-mode-changed';
 
-let inMemoryLayoutsMap: Record<string, WorkstationUILayoutConfig> | null = null;
+let inMemoryLayoutsMap: Record<string, WorkstationUILayoutConfig> = {};
 let isSyncInFlight = false;
+let hasSyncedFromBas = false;
+let liveSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 let globalEditMode = false;
 let globalInspectorMode: 'widgets' | 'elements' = 'widgets';
@@ -296,23 +297,32 @@ export function useUILayoutEditMode() {
 }
 
 function readLocalMap(): Record<string, WorkstationUILayoutConfig> {
-  if (inMemoryLayoutsMap) return inMemoryLayoutsMap;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_MAP);
-    const parsed = raw ? JSON.parse(raw) : {};
-    inMemoryLayoutsMap = typeof parsed === 'object' && parsed !== null ? parsed : {};
-    return inMemoryLayoutsMap!;
-  } catch {
-    inMemoryLayoutsMap = {};
-    return inMemoryLayoutsMap;
-  }
+  return inMemoryLayoutsMap;
 }
 
 function writeLocalMap(map: Record<string, WorkstationUILayoutConfig>): void {
   inMemoryLayoutsMap = map;
-  try {
-    localStorage.setItem(STORAGE_KEY_MAP, JSON.stringify(map));
-  } catch {}
+}
+
+function scheduleSaveLayoutsToBas(map: Record<string, WorkstationUILayoutConfig>): void {
+  if (!hasSyncedFromBas) return;
+  if (liveSaveTimer) {
+    clearTimeout(liveSaveTimer);
+  }
+  const snapshot = { ...map };
+  liveSaveTimer = setTimeout(() => {
+    liveSaveTimer = null;
+    fetch(`${BAS_BASE_URL}/settings/routing?key=${BAS_ROUTING_KEY}`, {
+      method: 'POST',
+      headers: {
+        Authorization: BAS_AUTH_HEADER,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(snapshot),
+    }).catch((err) => {
+      console.error('Помилка збереження розкладки UI в BAS:', err);
+    });
+  }, 500);
 }
 
 export function sanitizeUILayoutConfig(
@@ -500,11 +510,12 @@ export async function syncUILayoutsFromBas(): Promise<
     if (response.ok) {
       const data = await response.json();
       if (data && typeof data === 'object' && !Array.isArray(data)) {
-        const merged = { ...readLocalMap(), ...data };
-        writeLocalMap(merged);
+        writeLocalMap(data);
+        hasSyncedFromBas = true;
         window.dispatchEvent(new CustomEvent(EVENT_NAME));
-        return merged;
+        return data;
       }
+      hasSyncedFromBas = true;
     }
   } catch {
   } finally {
@@ -548,12 +559,6 @@ export async function saveWorkstationUILayoutToBas(
     [`${tableId}__${employeeId}`]: clean,
   };
 
-  writeLocalMap(updatedMap);
-  applyUILayoutCssVariables(clean);
-  window.dispatchEvent(
-    new CustomEvent(EVENT_NAME, { detail: { tableId, employeeId, config: clean } })
-  );
-
   const response = await fetch(
     `${BAS_BASE_URL}/settings/routing?key=${BAS_ROUTING_KEY}`,
     {
@@ -570,6 +575,13 @@ export async function saveWorkstationUILayoutToBas(
     const errText = await response.text();
     throw new Error(errText || `Помилка збереження інтерфейсу в BAS: HTTP ${response.status}`);
   }
+
+  writeLocalMap(updatedMap);
+  hasSyncedFromBas = true;
+  applyUILayoutCssVariables(clean);
+  window.dispatchEvent(
+    new CustomEvent(EVENT_NAME, { detail: { tableId, employeeId, config: clean } })
+  );
 }
 
 export async function resetWorkstationUILayoutInBas(
@@ -578,22 +590,25 @@ export async function resetWorkstationUILayoutInBas(
 ): Promise<WorkstationUILayoutConfig> {
   const current = { ...readLocalMap() };
   delete current[`${tableId}__${employeeId}`];
-  writeLocalMap(current);
 
-  const fallback = getWorkstationUILayout(tableId, employeeId);
-  applyUILayoutCssVariables(fallback);
-  window.dispatchEvent(
-    new CustomEvent(EVENT_NAME, { detail: { tableId, employeeId, config: fallback } })
-  );
-
-  fetch(`${BAS_BASE_URL}/settings/routing?key=${BAS_ROUTING_KEY}`, {
+  const response = await fetch(`${BAS_BASE_URL}/settings/routing?key=${BAS_ROUTING_KEY}`, {
     method: 'POST',
     headers: {
       Authorization: BAS_AUTH_HEADER,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(current),
-  }).catch(() => {});
+  });
+  if (!response.ok) {
+    throw new Error(`Помилка скидання інтерфейсу в BAS: HTTP ${response.status}`);
+  }
+
+  writeLocalMap(current);
+  const fallback = getWorkstationUILayout(tableId, employeeId);
+  applyUILayoutCssVariables(fallback);
+  window.dispatchEvent(
+    new CustomEvent(EVENT_NAME, { detail: { tableId, employeeId, config: fallback } })
+  );
 
   return fallback;
 }
@@ -626,9 +641,14 @@ export function useWorkstationUILayout(tableId?: string, employeeId?: string) {
 
   const updateLiveLayout = useCallback(
     (patch: Partial<WorkstationUILayoutConfig>) => {
-      const next = sanitizeUILayoutConfig({ ...layout, ...patch });
+      const next = sanitizeUILayoutConfig({
+        ...layout,
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      });
       setLayout(next);
       previewWorkstationUILayout(effTableId, effEmpId, next);
+      scheduleSaveLayoutsToBas(readLocalMap());
     },
     [layout, effTableId, effEmpId]
   );

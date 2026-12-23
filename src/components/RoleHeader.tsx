@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import type { UserRole, CuttingTableConfig } from '../types/domain';
 import type { Employee } from '../types/auth';
-import { getTechnologySettings } from '../utils/fabricParser';
+import { getTechnologySettings, BAS_SETTINGS_UPDATED_EVENT } from '../utils/fabricParser';
 import {
   syncUILayoutsFromBas,
   useWorkstationUILayout,
@@ -49,7 +49,8 @@ export const RoleHeader: React.FC<RoleHeaderProps> = ({
   onTabChange,
   isAdmin = false,
 }) => {
-  const settings = getTechnologySettings();
+  const [settingsVersion, setSettingsVersion] = useState(0);
+  const settings = React.useMemo(() => getTechnologySettings(), [settingsVersion]);
   const allActiveTables = (settings.cuttingTables || []).filter((t) => t.isActive !== false);
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
 
@@ -68,6 +69,9 @@ export const RoleHeader: React.FC<RoleHeaderProps> = ({
 
   useEffect(() => {
     syncUILayoutsFromBas();
+    const handleSettingsUpdated = () => setSettingsVersion((v) => v + 1);
+    window.addEventListener(BAS_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
+    return () => window.removeEventListener(BAS_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
   }, []);
 
   const isDispatcherOrAdmin =
@@ -95,30 +99,30 @@ export const RoleHeader: React.FC<RoleHeaderProps> = ({
 
   return (
     <>
-      <header className="bg-slate-900 border-b border-slate-800 px-4 py-2 sticky top-0 z-40 shadow-lg select-none">
+      <header className="bg-slate-900 border-b border-slate-800 px-3 sm:px-4 py-2 sticky top-0 z-40 shadow-lg select-none">
         <div className="w-full max-w-[1920px] mx-auto flex flex-wrap justify-between items-center gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-sky-600/20 border border-sky-500/30 flex items-center justify-center text-base shadow-inner">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-sky-600/20 border border-sky-500/30 flex items-center justify-center text-lg shadow-inner">
               🏭
             </div>
             <div>
-              <h1 className="text-sm font-black text-white tracking-wide leading-tight">
+              <h1 className="text-sm sm:text-base font-black text-white tracking-wide leading-tight">
                 Панель Виробництва Дюнес
               </h1>
-              <p className="text-[10px] text-slate-400">Пости та етапи маршрутів цеху</p>
+              <p className="text-xs text-slate-400">Пости та етапи маршрутів цеху</p>
             </div>
           </div>
 
           {/* ПРЯМІ КНОПКИ РОБОЧИХ ПОСТІВ / ЕТАПІВ ЦЕХУ */}
-          <div className="flex flex-wrap items-center bg-slate-950 p-1 rounded-xl border border-slate-800 shadow-inner gap-1">
+          <div className="flex items-center bg-slate-950 p-1.5 rounded-xl border border-slate-800 shadow-inner gap-1.5 overflow-x-auto max-w-full touch-pan-x">
             {isDispatcherOrAdmin && (
               <button
                 type="button"
                 onClick={() => onRoleChange('dispatcher')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[42px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 cursor-pointer ${
                   activeTab === 'orders' && currentRole === 'dispatcher'
                     ? 'bg-sky-600 text-white shadow-md'
-                    : 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 <span>👨‍💼</span>
@@ -154,8 +158,8 @@ export const RoleHeader: React.FC<RoleHeaderProps> = ({
                       onRoleChange(targetRole);
                     }
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                    isSelected ? activeColorClass : 'text-slate-400 hover:text-slate-200'
+                  className={`min-h-[42px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 cursor-pointer ${
+                    isSelected ? activeColorClass : 'text-slate-300 hover:text-white'
                   }`}
                   title={`Відкрити робочий пост «${table.name}»`}
                 >
@@ -167,11 +171,11 @@ export const RoleHeader: React.FC<RoleHeaderProps> = ({
           </div>
 
           {/* Права група: Налаштування вигляду для майстра + Технологічні налаштування для Адміна */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setIsCustomizerOpen(!isCustomizerOpen)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 border cursor-pointer ${
+              className={`min-h-[42px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all flex items-center gap-1.5 border cursor-pointer ${
                 isCustomizerOpen
                   ? 'bg-amber-500 border-amber-300 text-slate-950 font-black shadow-md'
                   : 'bg-slate-950 border-slate-700 text-amber-300 hover:border-amber-500/70'
@@ -187,10 +191,10 @@ export const RoleHeader: React.FC<RoleHeaderProps> = ({
                 <button
                   type="button"
                   onClick={() => onTabChange('orders')}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 border cursor-pointer ${
+                  className={`min-h-[42px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all flex items-center gap-1.5 border cursor-pointer ${
                     activeTab === 'orders'
                       ? 'bg-sky-950 border-sky-500 text-sky-300'
-                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
                   }`}
                 >
                   <span>📑</span>
@@ -199,10 +203,10 @@ export const RoleHeader: React.FC<RoleHeaderProps> = ({
                 <button
                   type="button"
                   onClick={() => onTabChange('technology')}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 border cursor-pointer ${
+                  className={`min-h-[42px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all flex items-center gap-1.5 border cursor-pointer ${
                     activeTab === 'technology'
                       ? 'bg-amber-500 border-amber-400 text-slate-950 font-black shadow-md'
-                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
                   }`}
                 >
                   <span>⚙️</span>
@@ -210,7 +214,7 @@ export const RoleHeader: React.FC<RoleHeaderProps> = ({
                 </button>
               </>
             ) : (
-              <div className="text-[11px] text-emerald-400 font-mono font-bold pl-1">
+              <div className="text-xs text-emerald-400 font-mono font-bold pl-1">
                 Постів: {visibleTables.length}
               </div>
             )}

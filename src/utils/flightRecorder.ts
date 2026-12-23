@@ -1,4 +1,5 @@
 // Інтелектуальна «Чорна скринька» на базі IndexedDB з дедуплікацією та вивантаженням за періодами
+import { getProductionWarehouseName } from './fabricParser';
 
 export interface FlightLogEntry {
   id?: number;
@@ -373,7 +374,7 @@ export const exportFlightLogByPeriod = async (periodKey: FlightLogPeriodKey) => 
     localStorageSnapshot: {
       activeSession: localStorage.getItem('dunes_active_session_v1'),
       activeTable: localStorage.getItem('dunes_active_cutting_table_id'),
-      productionWarehouse: localStorage.getItem('dunes_production_warehouse'),
+      productionWarehouse: getProductionWarehouseName(),
     },
     events: processedEvents,
   };

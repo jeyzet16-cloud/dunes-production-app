@@ -74,6 +74,7 @@ interface FabricRollCuttingCardProps {
   leftTopSlot?: React.ReactNode;
   leftBottomSlot?: React.ReactNode;
   rightTopSlot?: React.ReactNode;
+  strictQueueOrder?: boolean;
 }
 
 export const FabricRollCuttingCard: React.FC<FabricRollCuttingCardProps> = ({
@@ -115,6 +116,7 @@ export const FabricRollCuttingCard: React.FC<FabricRollCuttingCardProps> = ({
   leftTopSlot,
   leftBottomSlot,
   rightTopSlot,
+  strictQueueOrder = false,
 }) => {
   const workspaceContainerRef = useRef<HTMLDivElement | null>(null);
   const [isWorkspaceFullscreen, setIsWorkspaceFullscreen] = useState<boolean>(false);
@@ -892,13 +894,9 @@ export const FabricRollCuttingCard: React.FC<FabricRollCuttingCardProps> = ({
     try {
       const session = getCurrentSession();
       const targetProdWarehouse =
-        settings.productionWarehouse ||
-        localStorage.getItem('dunes_production_warehouse') ||
-        'Виробництво';
+        (settings.productionWarehouse || '').trim() || 'Виробництво';
       const targetFgWarehouse =
-        settings.finishedGoodsWarehouse ||
-        localStorage.getItem('dunes_finished_goods_warehouse') ||
-        targetProdWarehouse;
+        (settings.finishedGoodsWarehouse || '').trim() || targetProdWarehouse;
 
       const actPayload: CuttingAct = {
         id: `ACT-${Date.now()}`,
@@ -1277,6 +1275,7 @@ export const FabricRollCuttingCard: React.FC<FabricRollCuttingCardProps> = ({
           onTasksReordered={onTasksReordered}
           onToggleRotate={onToggleRotate}
           onRequestDefectUnlock={onRequestDefectUnlock}
+          strictQueueOrder={strictQueueOrder}
           onPlanLengthCalculated={(m, liveStrips) => {
             setCanvasPlanMeters(m);
             if (liveStrips) setCanvasStrips(liveStrips);
@@ -1301,6 +1300,7 @@ export const FabricRollCuttingCard: React.FC<FabricRollCuttingCardProps> = ({
                     itemId: task.id,
                     stage: 'cutting_fabric',
                     status: 'paused',
+                    statusName: 'На паузі',
                     operator: session.employee.name,
                     workplace:
                       settings.cuttingTables.find(

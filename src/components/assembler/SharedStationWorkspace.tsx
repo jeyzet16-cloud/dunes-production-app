@@ -12,7 +12,12 @@ import type {
   CuttingAct,
 } from '../../types/domain';
 import type { AuthSession } from '../../types/auth';
-import { getTechnologySettings, getCachedCatalogItems } from '../../utils/fabricParser';
+import {
+  getTechnologySettings,
+  getCachedCatalogItems,
+  BAS_SETTINGS_UPDATED_EVENT,
+  BAS_CATALOG_UPDATED_EVENT,
+} from '../../utils/fabricParser';
 import {
   resolveProductRoute,
   areStepDependenciesMet,
@@ -27,7 +32,7 @@ import {
   type ResolvedStepProductHandoff,
 } from '../../utils/routeEngine';
 import { find1DStockGroup } from '../../utils/materialDimensionsResolver';
-import { sortOrderQueue, loadQueueConfig } from '../../utils/orderQueueManager';
+import { sortOrderQueue, useQueueConfig } from '../../utils/orderQueueManager';
 import { QuickPackagingModal } from '../cutter/QuickPackagingModal';
 import { BatchStackModal } from '../cutter/BatchStackModal';
 import { RepairDisassemblyPanel } from '../cutter/RepairDisassemblyPanel';
@@ -78,9 +83,22 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
     }
   }, []);
 
-  const settings = getTechnologySettings();
-  const catalogItems = getCachedCatalogItems();
-  const queueConfig = useMemo(() => loadQueueConfig(), []);
+  const [settingsVersion, setSettingsVersion] = useState(0);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  useEffect(() => {
+    const onSettings = () => setSettingsVersion((v) => v + 1);
+    const onCatalog = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+    window.addEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    return () => {
+      window.removeEventListener(BAS_SETTINGS_UPDATED_EVENT, onSettings);
+      window.removeEventListener(BAS_CATALOG_UPDATED_EVENT, onCatalog);
+    };
+  }, []);
+
+  const settings = useMemo(() => getTechnologySettings(), [settingsVersion]);
+  const catalogItems = useMemo(() => getCachedCatalogItems(), [catalogVersion]);
+  const queueConfig = useQueueConfig();
   const allTables = settings.cuttingTables || [];
 
   const stationTables = useMemo(() => {
@@ -538,6 +556,7 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
       const units = buildCurtainsForOrder(item.order, item.route, item.step);
 
       const tasks = units.flatMap((unit) => {
+        const cKey = `${String(unit.prod.id || unit.prodIdx + 1)}__${unit.pieceIdx}`;
         if (unit.rows.length === 0) {
           return [
             {
@@ -556,6 +575,8 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
               isCut: unit.isCurtainDone,
               isUrgent: Boolean(item.order.isUrgent),
               variant: unit.prod.variant,
+              curtainKey: cKey,
+              curtainNumber: unit.curtainNumber,
             },
           ];
         }
@@ -581,6 +602,8 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
             isCut: r.isChecked,
             isUrgent: Boolean(item.order.isUrgent),
             variant: unit.prod.variant,
+            curtainKey: cKey,
+            curtainNumber: unit.curtainNumber,
           };
         });
       });
@@ -1100,6 +1123,10 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
       orderNumber: order.number,
       stage: tableStationMode === 'intermediate' ? 'alignment' : 'assembly',
       status: 'defect',
+      statusName:
+        order.status ||
+        activeTable?.name ||
+        (tableStationMode === 'intermediate' ? 'Проміжний етап' : 'Збірка'),
       operator: session.employee.name,
       workplace: activeTable?.name || 'Стіл збірки',
       quantity: params.quantity,
@@ -1122,6 +1149,10 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
         itemId: recut.id,
         stage: tableStationMode === 'intermediate' ? 'alignment' : 'assembly',
         status: 'defect',
+        statusName:
+          order.status ||
+          activeTable?.name ||
+          (tableStationMode === 'intermediate' ? 'Проміжний етап' : 'Збірка'),
         operator: session.employee.name,
         workplace: activeTable?.name || 'Стіл збірки',
         quantity: 1,

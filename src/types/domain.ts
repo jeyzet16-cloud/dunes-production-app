@@ -139,6 +139,8 @@ export interface ProductItem {
   fabricStatus?: WorkstationStatus;
   profileStatus?: WorkstationStatus;
   assemblyStatus?: AssemblyFlowStatus;
+  specAttributes?: Array<{ name: string; value: string | number }>;
+  characteristicParams?: Record<string, string | number>;
   components: ComponentSpecificationItem[];
 }
 
@@ -235,6 +237,11 @@ export interface FabricCutTaskItem {
   plisseFoldsCount?: number;
   plisseExactFolds?: number;
   plisseStepMm?: number;
+  curtainKey?: string;
+  curtainNumber?: number;
+  productId?: string;
+  productItemId?: string;
+  productGroupId?: string;
 }
 
 export interface GroupCuttingRule {
@@ -756,6 +763,7 @@ export interface CuttingTableConfig {
   maxRemnantWidthMm?: number;
   maxDefectExtensionMm?: number;
   maxAutoDeviationMeters?: number;
+  queueExecutionMode?: 'optimize' | 'strict_queue';
 }
 
 export type ProductionStage =

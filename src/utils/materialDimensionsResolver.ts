@@ -37,6 +37,8 @@ export interface Linear1DCutTask {
   moduleType: 'profile_1d' | 'roll_1d';
   stripsCountForCurtain?: number;
   totalComponentMeters?: number;
+  curtainKey?: string;
+  curtainNumber?: number;
 }
 
 export interface Linear1DRemnantMatch {

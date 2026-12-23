@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from './api/client';
 import type {
   ProductionOrder,
@@ -9,7 +9,13 @@ import type {
   CuttingTableConfig,
 } from './types/domain';
 import type { AuthSession, Department } from './types/auth';
-import { getCurrentSession, getDepartments, setActiveDepartment } from './utils/authManager';
+import {
+  getCurrentSession,
+  getDepartments,
+  setActiveDepartment,
+  syncStaffAndDepartmentsFromBas,
+  BAS_STAFF_UPDATED_EVENT,
+} from './utils/authManager';
 import { RoleHeader, getTableRoleType } from './components/RoleHeader';
 import { DispatcherWorkspace } from './components/dispatcher/DispatcherWorkspace';
 import type { LaunchScope } from './components/dispatcher/BatchAllocationModal';
@@ -27,11 +33,16 @@ import {
   syncTechnologySettingsFromBas,
   getTechnologySettings,
   resolveOrderRouteStepStatus,
+  clearLegacyBusinessLocalStorage,
+  setCachedCatalogData,
+  getProductionWarehouseName,
+  BAS_SETTINGS_UPDATED_EVENT,
+  BAS_CATALOG_UPDATED_EVENT,
 } from './utils/fabricParser';
+import { syncQueueConfigFromBas } from './utils/orderQueueManager';
+import { syncUILayoutsFromBas } from './utils/uiLayoutManager';
 import { initFlightRecorder, downloadFlightLog } from './utils/flightRecorder';
 initFlightRecorder();
-
-const STORAGE_ORDERS_OVERRIDE = 'dunes_orders_overrides_v1';
 
 export const App: React.FC = () => {
   const [orders, setOrders] = useState<ProductionOrder[]>([]);
@@ -48,43 +59,53 @@ export const App: React.FC = () => {
 
   const [techSubTab, setTechSubTab] = useState<'settings' | 'departments'>('settings');
 
-  const [activeWorkstationId, setActiveWorkstationId] = useState<string>(() => {
-    const emp = session.employee;
+  const resolveInitialWorkstation = (emp: AuthSession['employee']) => {
+    const tables = getTechnologySettings().cuttingTables || [];
+    const savedTableId = localStorage.getItem('dunes_active_cutting_table_id');
+    if (savedTableId && tables.some((t) => t.id === savedTableId)) {
+      if (emp.role === 'admin' || emp.role === 'dispatcher') return savedTableId;
+      const assigned = Array.isArray(emp.workstationIds) ? emp.workstationIds : [];
+      if (assigned.includes(savedTableId) || emp.workstationId === savedTableId) {
+        return savedTableId;
+      }
+    }
     const firstAssigned =
       (Array.isArray(emp.workstationIds) && emp.workstationIds[0]) || emp.workstationId;
     if (firstAssigned) return firstAssigned;
-    const tables = getTechnologySettings().cuttingTables || [];
     const first2D = tables.find((t) => t.is2dCutting);
     return first2D?.id || tables[0]?.id || 'table-2';
-  });
+  };
 
-  const [currentRole, setCurrentRole] = useState<UserRole>(() => {
-    const emp = session.employee;
+  const resolveRoleForEmployee = (emp: AuthSession['employee'], tableId?: string): UserRole => {
     if (emp.role === 'admin' || emp.role === 'dispatcher') return 'dispatcher';
-    const firstAssigned =
-      (Array.isArray(emp.workstationIds) && emp.workstationIds[0]) || emp.workstationId;
     const tables = getTechnologySettings().cuttingTables || [];
-    const matchedTable = tables.find((t) => t.id === firstAssigned);
+    const targetId =
+      tableId ||
+      (Array.isArray(emp.workstationIds) && emp.workstationIds[0]) ||
+      emp.workstationId;
+    const matchedTable = tables.find((t) => t.id === targetId);
     if (matchedTable) return getTableRoleType(matchedTable);
     if (emp.role === 'cutter_1d') return 'cutter_1d';
     if (emp.role === 'cutter_2d') return 'cutter';
     return 'assembler';
-  });
+  };
+
+  const [activeWorkstationId, setActiveWorkstationId] = useState<string>(() =>
+    resolveInitialWorkstation(session.employee)
+  );
+
+  const [currentRole, setCurrentRole] = useState<UserRole>(() =>
+    resolveRoleForEmployee(session.employee, activeWorkstationId)
+  );
 
   const [activeTab, setActiveTab] = useState<'orders' | 'technology'>('orders');
+  const lastOrdersPulseRef = useRef<string>('');
+  const lastSettingsSyncRef = useRef<number>(Date.now());
 
   const isDispatcherOrAdmin =
     session.employee.role === 'dispatcher' || session.employee.role === 'admin';
 
-  const persistOrderOverrides = (_updatedOrders: ProductionOrder[]) => {
-    localStorage.removeItem(STORAGE_ORDERS_OVERRIDE);
-  };
-
-  useEffect(() => {
-    syncTechnologySettingsFromBas();
-  }, []);
-
-  const loadCatalogData = async () => {
+  const loadCatalogData = useCallback(async () => {
     try {
       setIsRefreshingCatalog(true);
       const results = await Promise.allSettled([
@@ -100,10 +121,7 @@ export const App: React.FC = () => {
       if (catResult && Array.isArray(catResult.groups) && Array.isArray(catResult.items)) {
         setCatalogGroups(catResult.groups);
         setCatalogItems(catResult.items);
-        try {
-          localStorage.setItem('dunes_catalog_items', JSON.stringify(catResult.items));
-          localStorage.setItem('dunes_catalog_groups', JSON.stringify(catResult.groups));
-        } catch {}
+        setCachedCatalogData(catResult.items, catResult.groups);
       }
 
       if (Array.isArray(whResult) && whResult.length > 0) {
@@ -121,10 +139,12 @@ export const App: React.FC = () => {
     } finally {
       setIsRefreshingCatalog(false);
     }
-  };
+  }, []);
 
-  const loadOrders = async () => {
-    setIsLoading(true);
+  const loadOrders = useCallback(async (showInitialLoader = false) => {
+    if (showInitialLoader) {
+      setIsLoading(true);
+    }
     try {
       const data = await api.getOrders();
       if (data && Array.isArray(data)) {
@@ -133,15 +153,100 @@ export const App: React.FC = () => {
     } catch (err) {
       console.error('Помилка завантаження замовлень з BAS:', err);
     } finally {
-      setIsLoading(false);
+      if (showInitialLoader) {
+        setIsLoading(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadOrders();
-    loadCatalogData();
-    setDepartments(getDepartments());
+    let cancelled = false;
+    clearLegacyBusinessLocalStorage();
+
+    const bootstrapFromBas = async () => {
+      setIsLoading(true);
+      await Promise.allSettled([
+        syncTechnologySettingsFromBas(),
+        syncQueueConfigFromBas(),
+        syncStaffAndDepartmentsFromBas(),
+        syncUILayoutsFromBas(),
+        loadCatalogData(),
+        loadOrders(false),
+      ]);
+      if (cancelled) return;
+
+      const freshSession = getCurrentSession();
+      const freshDepts = getDepartments();
+      setDepartments(freshDepts);
+      setSession(freshSession);
+      const nextWs = resolveInitialWorkstation(freshSession.employee);
+      setActiveWorkstationId(nextWs);
+      setCurrentRole((prev) => {
+        if (freshSession.employee.role === 'admin' || freshSession.employee.role === 'dispatcher') {
+          return prev;
+        }
+        return resolveRoleForEmployee(freshSession.employee, nextWs);
+      });
+      lastSettingsSyncRef.current = Date.now();
+      setIsLoading(false);
+    };
+
+    bootstrapFromBas();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadCatalogData, loadOrders]);
+
+  useEffect(() => {
+    const handleSettingsUpdated = () => {
+      const freshSession = getCurrentSession();
+      const tables = getTechnologySettings().cuttingTables || [];
+      if (tables.length === 0) return;
+      setActiveWorkstationId((prev) => {
+        if (tables.some((t) => t.id === prev)) return prev;
+        return resolveInitialWorkstation(freshSession.employee);
+      });
+    };
+    const handleStaffUpdated = () => {
+      setDepartments(getDepartments());
+      setSession(getCurrentSession());
+    };
+    const handleCatalogUpdated = () => {
+      // Каталог уже оновлений у пам'яті через setCachedCatalogData
+    };
+
+    window.addEventListener(BAS_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
+    window.addEventListener(BAS_STAFF_UPDATED_EVENT, handleStaffUpdated);
+    window.addEventListener(BAS_CATALOG_UPDATED_EVENT, handleCatalogUpdated);
+    return () => {
+      window.removeEventListener(BAS_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
+      window.removeEventListener(BAS_STAFF_UPDATED_EVENT, handleStaffUpdated);
+      window.removeEventListener(BAS_CATALOG_UPDATED_EVENT, handleCatalogUpdated);
+    };
   }, []);
+
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      if (document.hidden) return;
+
+      if (Date.now() - lastSettingsSyncRef.current >= 30000) {
+        lastSettingsSyncRef.current = Date.now();
+        syncTechnologySettingsFromBas().catch(() => {});
+        syncQueueConfigFromBas().catch(() => {});
+      }
+
+      if (currentRole === 'dispatcher') return;
+
+      const pulse = await api.getSyncPulse();
+      const ordersPulse = pulse ? `${pulse.orders || ''}:${pulse.stock || ''}:${pulse.acts || ''}` : '';
+      if (!pulse || ordersPulse !== lastOrdersPulseRef.current) {
+        lastOrdersPulseRef.current = ordersPulse;
+        await loadOrders(false);
+      }
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [currentRole, loadOrders]);
 
   const handleSelectWorkstation = (table: CuttingTableConfig) => {
     const targetRole = getTableRoleType(table);
@@ -218,9 +323,11 @@ export const App: React.FC = () => {
             `✅ Замовлення #${targetOrder.customerOrderNumber || targetOrder.number} виконано! У BAS проведено ${res.postedCount} док. Виробництва (${res.postedDocuments.join(', ')}).`
           );
         }
+        await loadOrders(false);
       } catch (err: any) {
         alert(`⚠️ Помилка автопроведення в BAS: ${err.message || err}`);
       }
+      return;
     } else if (targetOrder && newStatus !== 'На паузі' && newStatus !== 'На погодженні зміни') {
       const resolvedStatus =
         newStatus === 'В розкрої' || newStatus === 'В роботі'
@@ -240,16 +347,17 @@ export const App: React.FC = () => {
               },
             ],
             operator: session.employee.name,
-            productionWarehouse: localStorage.getItem('dunes_production_warehouse') || 'Виробництво',
+            productionWarehouse: getProductionWarehouseName(),
           });
-          await loadOrders();
+          await loadOrders(false);
           return;
         } catch (err: any) {
           alert(`Помилка створення чернетки Виробництва в BAS: ${err.message || err}`);
+          return;
         }
       } else {
-        api
-          .sendStageEvent({
+        try {
+          await api.sendStageEvent({
             orderId: targetOrder.id,
             orderNumber: targetOrder.number,
             stage: 'cutting_fabric',
@@ -258,13 +366,15 @@ export const App: React.FC = () => {
             operator: session.employee.name,
             workplace: 'Диспетчерська',
             reason: `Переведено на етап: ${resolvedStatus}`,
-          })
-          .catch(() => {});
+          });
+        } catch (err: any) {
+          console.error('Помилка передачі статусу в BAS:', err);
+        }
       }
     }
 
-    setOrders((prev) => {
-      const updated = prev.map((o) => {
+    setOrders((prev) =>
+      prev.map((o) => {
         if (o.id !== orderId) return o;
         const resolvedStatus =
           newStatus === 'В розкрої' || newStatus === 'В роботі'
@@ -280,24 +390,20 @@ export const App: React.FC = () => {
               ? 'in_progress'
               : o.fabricStatus,
         };
-      });
-      persistOrderOverrides(updated);
-      return updated;
-    });
+      })
+    );
   };
 
   const handleMovePriority = (orderId: string, direction: 'top' | 'up' | 'down') => {
+    if (direction === 'top') {
+      handleToggleUrgent(orderId);
+      return;
+    }
     setOrders((prev) => {
       const index = prev.findIndex((o) => o.id === orderId);
       if (index === -1) return prev;
-
       const newOrders = [...prev];
-      if (direction === 'top') {
-        const [moved] = newOrders.splice(index, 1);
-        moved.sortIndex = -1;
-        moved.isUrgent = true;
-        newOrders.unshift(moved);
-      } else if (direction === 'up' && index > 0) {
+      if (direction === 'up' && index > 0) {
         const temp = newOrders[index];
         newOrders[index] = newOrders[index - 1];
         newOrders[index - 1] = temp;
@@ -306,7 +412,6 @@ export const App: React.FC = () => {
         newOrders[index] = newOrders[index + 1];
         newOrders[index + 1] = temp;
       }
-      persistOrderOverrides(newOrders);
       return newOrders;
     });
   };
@@ -316,7 +421,7 @@ export const App: React.FC = () => {
       try {
         await api.cancelOrderInBas(orderId);
         alert(`Замовлення ${orderNumber} успішно скасовано в BAS!`);
-        loadOrders();
+        await loadOrders(false);
       } catch (err) {
         alert(`Помилка скасування: ${err}`);
       }
@@ -389,16 +494,13 @@ export const App: React.FC = () => {
         };
       });
 
-      const sorted = [...updated].sort((a, b) => {
+      return [...updated].sort((a, b) => {
         const aUrgent = a.sortIndex === -1 || a.isUrgent;
         const bUrgent = b.sortIndex === -1 || b.isUrgent;
         if (aUrgent && !bUrgent) return -1;
         if (!aUrgent && bUrgent) return 1;
         return 0;
       });
-
-      persistOrderOverrides(sorted);
-      return sorted;
     });
 
     if (ordersToSync.length > 0) {
@@ -412,9 +514,9 @@ export const App: React.FC = () => {
             isDeficit: item.isDeficit,
           })),
           operator: session.employee.name,
-          productionWarehouse: localStorage.getItem('dunes_production_warehouse') || 'Виробництво',
+          productionWarehouse: getProductionWarehouseName(),
         });
-        await loadOrders();
+        await loadOrders(false);
       } catch (err: any) {
         alert(`Помилка запуску пачки в BAS: ${err.message || err}`);
       }
@@ -426,34 +528,11 @@ export const App: React.FC = () => {
     workstationType: 'fabric' | 'profile',
     completedStepId?: string
   ) => {
-    const targetOrd = orders.find((o) => o.id === orderId);
     const completedOp =
       completedStepId || (workstationType === 'fabric' ? 'cutting_2d' : 'profile_1d');
 
-    if (targetOrd && workstationType === 'fabric') {
-      const nextStepInfo = resolveNextStepStatusAfter(targetOrd, completedOp);
-      const totalOrderPieces = (targetOrd.products || []).reduce(
-        (sum, p) => sum + (p.quantity || 1),
-        0
-      );
-      api
-        .sendStageEvent({
-          orderId: targetOrd.id,
-          orderNumber: targetOrd.number,
-          stepId: nextStepInfo.completedStepId || completedStepId,
-          stage: 'cutting_fabric',
-          status: 'completed',
-          statusName: nextStepInfo.nextStatusName,
-          operator: session.employee.name,
-          workplace: 'Стіл 2D-розкрою',
-          quantity: totalOrderPieces,
-          reason: `Етап 2D-розкрою замовлення (${totalOrderPieces} шт) виконано. Статус: "${nextStepInfo.nextStatusName}"`,
-        })
-        .catch(() => {});
-    }
-
-    setOrders((prev) => {
-      const updated = prev.map((o) => {
+    setOrders((prev) =>
+      prev.map((o) => {
         if (o.id !== orderId) return o;
         const newFabricStatus = workstationType === 'fabric' ? 'ready' : o.fabricStatus;
         const newProfileStatus = workstationType === 'profile' ? 'ready' : o.profileStatus;
@@ -475,120 +554,134 @@ export const App: React.FC = () => {
           profileStatus: newProfileStatus,
           status: nextStepInfo.nextStatusName,
         };
-      });
+      })
+    );
 
-      persistOrderOverrides(updated);
-      return updated;
-    });
+    // Підтягуємо фактичний стан із BAS без дублювання події stage-event
+    setTimeout(() => {
+      loadOrders(false);
+    }, 350);
   };
 
-  const handleForceLaunchToCut = (orderId: string) => {
-    setOrders((prev) => {
-      const updated: ProductionOrder[] = prev.map((o) => {
-        if (o.id !== orderId) return o;
-        const stepStatus = resolveOrderRouteStepStatus(o, 'cutting');
-        api
-          .sendStageEvent({
-            orderId: o.id,
-            orderNumber: o.number,
-            stage: 'cutting_fabric',
-            status: 'in_progress',
-            statusName: stepStatus,
-            operator: session.employee.name,
-            workplace: 'Диспетчерська',
-            reason: `Примусовий запуск на етап: ${stepStatus}`,
-          })
-          .catch(() => {});
+  const handleForceLaunchToCut = async (orderId: string) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    if (!targetOrder) return;
+    const stepStatus = resolveOrderRouteStepStatus(targetOrder, 'cutting');
 
-        return {
-          ...o,
-          status: stepStatus,
-          fabricStatus: 'in_progress' as const,
-          isUrgent: true,
-          sortIndex: -1,
-        };
+    try {
+      await api.sendStageEvent({
+        orderId: targetOrder.id,
+        orderNumber: targetOrder.number,
+        stage: 'cutting_fabric',
+        status: 'in_progress',
+        statusName: stepStatus,
+        operator: session.employee.name,
+        workplace: 'Диспетчерська',
+        reason: `Примусовий запуск на етап: ${stepStatus}`,
       });
-      persistOrderOverrides(updated);
-      return updated;
-    });
+      await loadOrders(false);
+    } catch (err: any) {
+      alert(`Помилка примусового запуску в BAS: ${err.message || err}`);
+    }
   };
 
   const handleSendDefectReport = (orderId: string, comment: string) => {
     handleSendMessage(orderId, `⚠️ Фіксація браку розкрою: ${comment}`, 'defect');
-    alert('Повідомлення про брак надіслано в тред замовлення Диспетчеру!');
   };
 
-  const handleSendMessage = (
+  const handleSendMessage = async (
     orderId: string,
     messageText: string,
     pauseReason?: PauseReasonCategory
   ) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    if (!targetOrder) return;
+
     const roleTitle =
       currentRole === 'dispatcher'
         ? 'Диспетчер'
         : currentRole === 'cutter'
         ? 'Майстер Розкрою'
+        : currentRole === 'cutter_1d'
+        ? 'Майстер 1D-різки'
         : 'Майстер Збірки';
 
-    setOrders((prev) => {
-      const updated = prev.map((o) => {
-        if (o.id !== orderId) return o;
-
-        const newMsg = {
-          id: `MSG-${Date.now()}`,
-          orderId,
-          sender: roleTitle,
-          role: currentRole,
-          message: messageText,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        };
-
-        const updatedStatus = pauseReason ? 'На паузі' : o.status;
-        const updatedPauseDetails = pauseReason
-          ? {
-              reasonCategory: pauseReason,
-              comment: messageText,
-              pausedAt: new Date().toISOString(),
-              pausedBy: roleTitle,
-            }
-          : o.pauseDetails;
-
-        return {
-          ...o,
-          status: updatedStatus,
-          pauseDetails: updatedPauseDetails,
-          chatMessages: [...(o.chatMessages || []), newMsg],
-        };
+    try {
+      await api.sendChatMessage({
+        message: messageText,
+        sender: session.employee.name || roleTitle,
+        role: currentRole,
+        orderNumber: targetOrder.number,
+        clientName: targetOrder.customerName,
       });
 
-      persistOrderOverrides(updated);
-      return updated;
-    });
+      if (pauseReason) {
+        await api.sendStageEvent({
+          orderId: targetOrder.id,
+          orderNumber: targetOrder.number,
+          stage: 'cutting_fabric',
+          status: 'paused',
+          statusName: 'На паузі',
+          operator: session.employee.name,
+          workplace: roleTitle,
+          reason: messageText,
+        });
+      }
+
+      const newMsg = {
+        id: `MSG-${Date.now()}`,
+        orderId,
+        sender: session.employee.name || roleTitle,
+        role: currentRole,
+        message: messageText,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+
+      setOrders((prev) =>
+        prev.map((o) => {
+          if (o.id !== orderId) return o;
+          return {
+            ...o,
+            status: pauseReason ? 'На паузі' : o.status,
+            pauseDetails: pauseReason
+              ? {
+                  reasonCategory: pauseReason,
+                  comment: messageText,
+                  pausedAt: new Date().toISOString(),
+                  pausedBy: session.employee.name || roleTitle,
+                }
+              : o.pauseDetails,
+            chatMessages: [...(o.chatMessages || []), newMsg],
+          };
+        })
+      );
+
+      if (pauseReason) {
+        await loadOrders(false);
+      }
+    } catch (err: any) {
+      alert(`Помилка відправки повідомлення в BAS: ${err.message || err}`);
+    }
   };
 
-  const handleToggleUrgent = (orderId: string) => {
-    setOrders((prev) => {
-      const updated = prev.map((o) => {
-        if (o.id !== orderId) return o;
-        const nextUrgent = !o.isUrgent;
-        return {
-          ...o,
-          isUrgent: nextUrgent,
-          sortIndex: nextUrgent ? -1 : 0,
-        };
-      });
+  const handleToggleUrgent = async (orderId: string) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    if (!targetOrder) return;
+    const nextUrgent = !targetOrder.isUrgent;
 
-      const sorted = [...updated].sort((a, b) => {
-        const aUrgent = a.sortIndex === -1 || a.isUrgent;
-        const bUrgent = b.sortIndex === -1 || b.isUrgent;
-        if (aUrgent && !bUrgent) return -1;
-        if (!aUrgent && bUrgent) return 1;
-        return 0;
-      });
-
-      persistOrderOverrides(sorted);
-      return sorted;
-    });
+    try {
+      await api.decideUrgency(
+        targetOrder.id,
+        nextUrgent ? 'approved' : 'none',
+        nextUrgent
+          ? 'Термінове замовлення (встановлено диспетчером)'
+          : 'Знято позначку терміновості',
+        session.employee.name
+      );
+      await loadOrders(false);
+    } catch (err: any) {
+      alert(`Помилка оновлення терміновості в BAS: ${err.message || err}`);
+    }
   };
 
   const currentDept =
@@ -597,16 +690,16 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans flex flex-col">
       {/* 1. Компактний верхній рядок цеху та оператора */}
-      <div className="bg-slate-900/90 border-b border-slate-800 px-4 py-1.5 select-none">
+      <div className="bg-slate-900/90 border-b border-slate-800 px-3 sm:px-4 py-1.5 select-none">
         <div className="w-full max-w-[1920px] mx-auto flex flex-wrap justify-between items-center gap-3">
           <div className="flex items-center gap-2">
-            <span className="text-sm">🏭</span>
-            <span className="text-xs text-slate-400 font-medium">Виробничий цех:</span>
+            <span className="text-base">🏭</span>
+            <span className="text-xs sm:text-sm text-slate-300 font-medium">Виробничий цех:</span>
             {isDispatcherOrAdmin ? (
               <select
                 value={session.activeDepartmentId || ''}
                 onChange={(e) => handleDepartmentChange(e.target.value)}
-                className="bg-slate-950 border border-slate-700 text-sky-400 font-black text-xs rounded-xl px-2.5 py-0.5 focus:outline-none cursor-pointer"
+                className="min-h-[42px] bg-slate-950 border border-slate-700 text-sky-400 font-black text-xs sm:text-sm rounded-xl px-3.5 py-2 focus:outline-none cursor-pointer"
               >
                 {departments.map((d) => (
                   <option key={d.id} value={d.id} className="bg-slate-900 text-white">
@@ -615,7 +708,7 @@ export const App: React.FC = () => {
                 ))}
               </select>
             ) : (
-              <span className="text-xs font-black text-sky-400 font-mono bg-slate-950 px-2.5 py-0.5 rounded-xl border border-slate-800">
+              <span className="min-h-[42px] flex items-center text-xs sm:text-sm font-black text-sky-400 font-mono bg-slate-950 px-3.5 py-2 rounded-xl border border-slate-800">
                 {currentDept ? currentDept.name : 'Цех'}
               </span>
             )}
@@ -625,7 +718,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={downloadFlightLog}
-              className="flex items-center gap-1.5 bg-rose-950/80 hover:bg-rose-900 border border-rose-500/70 px-2.5 py-1 rounded-xl text-xs font-bold text-rose-200 transition-all cursor-pointer"
+              className="min-h-[42px] flex items-center gap-2 bg-rose-950/80 hover:bg-rose-900 border border-rose-500/70 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold text-rose-200 transition-all cursor-pointer"
             >
               <span>📼</span>
               <span>Вивантажити лог</span>
@@ -634,13 +727,13 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsPinModalOpen(true)}
-              className="flex items-center gap-2 bg-slate-950 hover:bg-slate-800 border border-slate-700/80 px-2.5 py-1 rounded-xl transition-all group cursor-pointer"
+              className="min-h-[42px] flex items-center gap-2 bg-slate-950 hover:bg-slate-800 border border-slate-700/80 px-3.5 py-2 rounded-xl transition-all group cursor-pointer"
             >
-              <span className="text-xs">👤</span>
-              <span className="text-xs font-bold text-white group-hover:text-sky-300">
+              <span className="text-sm">👤</span>
+              <span className="text-xs sm:text-sm font-bold text-white group-hover:text-sky-300">
                 {session.employee.name}
               </span>
-              <span className="text-[10px] text-amber-400 font-mono bg-amber-950/60 border border-amber-800 px-1.5 py-0.2 rounded font-black">
+              <span className="text-xs text-amber-400 font-mono bg-amber-950/60 border border-amber-800 px-2 py-0.5 rounded font-black">
                 PIN 🔐
               </span>
             </button>
@@ -661,7 +754,7 @@ export const App: React.FC = () => {
 
       <main className="p-3 sm:p-4 max-w-[1920px] mx-auto flex-1 w-full space-y-4">
         {isLoading ? (
-          <div className="flex justify-center items-center py-20 text-slate-400 gap-3">
+          <div className="flex justify-center items-center py-20 text-slate-400 gap-3 text-base">
             <span className="animate-spin text-2xl">⏳</span>
             <span>Завантаження замовлень з BAS...</span>
           </div>
@@ -671,10 +764,10 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setTechSubTab('settings')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
                   techSubTab === 'settings'
                     ? 'bg-amber-500 text-slate-950 shadow-md font-extrabold'
-                    : 'text-slate-400 hover:text-white'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 ⚙️ Налаштування та правила
@@ -682,10 +775,10 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setTechSubTab('departments')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
                   techSubTab === 'departments'
                     ? 'bg-amber-500 text-slate-950 shadow-md font-extrabold'
-                    : 'text-slate-400 hover:text-white'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 🏭 Довідник Цехів та Персонал

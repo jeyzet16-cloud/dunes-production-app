@@ -1,8 +1,7 @@
 import type { Department, Employee, AuthSession } from '../types/auth';
 import { api } from '../api/client';
 
-const STORAGE_DEPARTMENTS = 'dunes_departments_v1';
-const STORAGE_EMPLOYEES = 'dunes_employees_v1';
+export const BAS_STAFF_UPDATED_EVENT = 'dunes_bas_staff_updated';
 const STORAGE_SESSION = 'dunes_active_session_v1';
 
 // Базові цехи підприємства за замовчуванням
@@ -36,7 +35,7 @@ const defaultDepartments: Department[] = [
   },
 ];
 
-// Базовий персонал цехів із встановленими PIN-кодами для планшетів
+// Базовий персонал цехів із встановленими PIN-кодами для планшетів (fallback до першого завантаження з BAS)
 const defaultEmployees: Employee[] = [
   {
     id: 'emp-dispatcher',
@@ -91,7 +90,16 @@ const defaultEmployees: Employee[] = [
   },
 ];
 
-// Синхронізація цехів та працівників із базою 1С/BAS для всіх пристроїв
+let inMemoryDepartments: Department[] = defaultDepartments;
+let inMemoryEmployees: Employee[] = defaultEmployees;
+
+function emitStaffUpdated(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(BAS_STAFF_UPDATED_EVENT));
+  }
+}
+
+// Синхронізація цехів та працівників із базою 1С/BAS для всіх пристроїв (без localStorage)
 export async function syncStaffAndDepartmentsFromBas(): Promise<{
   departments: Department[];
   employees: Employee[];
@@ -100,14 +108,45 @@ export async function syncStaffAndDepartmentsFromBas(): Promise<{
     const data = await api.getStaffAndDepartments();
     if (data) {
       if (Array.isArray(data.departments) && data.departments.length > 0) {
-        localStorage.setItem(STORAGE_DEPARTMENTS, JSON.stringify(data.departments));
+        inMemoryDepartments = data.departments;
       }
       if (Array.isArray(data.employees) && data.employees.length > 0) {
-        localStorage.setItem(STORAGE_EMPLOYEES, JSON.stringify(data.employees));
+        inMemoryEmployees = data.employees;
       }
+
+      // Валідуємо та оновлюємо поточну PIN-сесію за свіжими даними BAS
+      const current = getCurrentSession();
+      const freshEmp = inMemoryEmployees.find((e) => e.id === current.employee.id);
+      const activeDeptValid = inMemoryDepartments.some(
+        (d) => d.id === current.activeDepartmentId
+      );
+      if (freshEmp && freshEmp.isActive) {
+        const syncedSession: AuthSession = {
+          ...current,
+          employee: freshEmp,
+          activeDepartmentId: activeDeptValid
+            ? current.activeDepartmentId
+            : freshEmp.departmentId || inMemoryDepartments[0]?.id,
+        };
+        try {
+          localStorage.setItem(STORAGE_SESSION, JSON.stringify(syncedSession));
+        } catch {}
+      } else if (!activeDeptValid && inMemoryDepartments[0]?.id) {
+        try {
+          localStorage.setItem(
+            STORAGE_SESSION,
+            JSON.stringify({
+              ...current,
+              activeDepartmentId: inMemoryDepartments[0].id,
+            })
+          );
+        } catch {}
+      }
+
+      emitStaffUpdated();
     }
   } catch {
-    // при тимчасовій відсутності мережі працюємо з локальним кешем
+    // при тимчасовій відсутності мережі залишаємо дані в пам'яті
   }
   return {
     departments: getDepartments(),
@@ -115,54 +154,51 @@ export async function syncStaffAndDepartmentsFromBas(): Promise<{
   };
 }
 
-function persistStaffAndDeptsToBas(departments: Department[], employees: Employee[]): void {
-  api.saveStaffAndDepartments({ departments, employees }).catch(() => {});
+async function persistStaffAndDeptsToBas(
+  departments: Department[],
+  employees: Employee[]
+): Promise<void> {
+  await api.saveStaffAndDepartments({ departments, employees });
 }
 
 export function getDepartments(): Department[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_DEPARTMENTS);
-    return raw ? JSON.parse(raw) : defaultDepartments;
-  } catch {
-    return defaultDepartments;
-  }
+  return inMemoryDepartments;
 }
 
-export function saveDepartment(dept: Department): void {
+export async function saveDepartment(dept: Department): Promise<void> {
   const all = getDepartments();
   const index = all.findIndex((d) => d.id === dept.id);
   const updated = index >= 0 ? all.map((d) => (d.id === dept.id ? dept : d)) : [...all, dept];
-  localStorage.setItem(STORAGE_DEPARTMENTS, JSON.stringify(updated));
-  persistStaffAndDeptsToBas(updated, getEmployees());
+  await persistStaffAndDeptsToBas(updated, getEmployees());
+  inMemoryDepartments = updated;
+  emitStaffUpdated();
 }
 
-export function deleteDepartment(id: string): void {
+export async function deleteDepartment(id: string): Promise<void> {
   const updated = getDepartments().filter((d) => d.id !== id);
-  localStorage.setItem(STORAGE_DEPARTMENTS, JSON.stringify(updated));
-  persistStaffAndDeptsToBas(updated, getEmployees());
+  await persistStaffAndDeptsToBas(updated, getEmployees());
+  inMemoryDepartments = updated;
+  emitStaffUpdated();
 }
 
 export function getEmployees(): Employee[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_EMPLOYEES);
-    return raw ? JSON.parse(raw) : defaultEmployees;
-  } catch {
-    return defaultEmployees;
-  }
+  return inMemoryEmployees;
 }
 
-export function saveEmployee(emp: Employee): void {
+export async function saveEmployee(emp: Employee): Promise<void> {
   const all = getEmployees();
   const index = all.findIndex((e) => e.id === emp.id);
   const updated = index >= 0 ? all.map((e) => (e.id === emp.id ? emp : e)) : [...all, emp];
-  localStorage.setItem(STORAGE_EMPLOYEES, JSON.stringify(updated));
-  persistStaffAndDeptsToBas(getDepartments(), updated);
+  await persistStaffAndDeptsToBas(getDepartments(), updated);
+  inMemoryEmployees = updated;
+  emitStaffUpdated();
 }
 
-export function deleteEmployee(id: string): void {
+export async function deleteEmployee(id: string): Promise<void> {
   const updated = getEmployees().filter((e) => e.id !== id);
-  localStorage.setItem(STORAGE_EMPLOYEES, JSON.stringify(updated));
-  persistStaffAndDeptsToBas(getDepartments(), updated);
+  await persistStaffAndDeptsToBas(getDepartments(), updated);
+  inMemoryEmployees = updated;
+  emitStaffUpdated();
 }
 
 export function loginWithPin(pin: string): AuthSession | null {
@@ -194,11 +230,13 @@ export function getCurrentSession(): AuthSession {
 
   // За замовчуванням — відкриваємо сесію Диспетчера
   const defaultSession: AuthSession = {
-    employee: defaultEmployees[0],
-    activeDepartmentId: defaultDepartments[0].id,
+    employee: inMemoryEmployees[0] || defaultEmployees[0],
+    activeDepartmentId: inMemoryDepartments[0]?.id || defaultDepartments[0].id,
     loginTime: new Date().toISOString(),
   };
-  localStorage.setItem(STORAGE_SESSION, JSON.stringify(defaultSession));
+  try {
+    localStorage.setItem(STORAGE_SESSION, JSON.stringify(defaultSession));
+  } catch {}
   return defaultSession;
 }
 
@@ -209,5 +247,7 @@ export function logout(): void {
 export function setActiveDepartment(deptId: string): void {
   const session = getCurrentSession();
   session.activeDepartmentId = deptId;
-  localStorage.setItem(STORAGE_SESSION, JSON.stringify(session));
+  try {
+    localStorage.setItem(STORAGE_SESSION, JSON.stringify(session));
+  } catch {}
 }
