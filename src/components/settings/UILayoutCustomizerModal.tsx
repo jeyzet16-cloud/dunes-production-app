@@ -46,6 +46,7 @@ export const UILayoutCustomizerModal: React.FC<UILayoutCustomizerModalProps> = (
     inspectorMode,
     selectedWidgetId,
     selectedElementKey,
+    activeCanvasWidgets,
     setEditMode,
     setSelectedWidgetId,
     setSelectedElementKey,
@@ -75,17 +76,91 @@ export const UILayoutCustomizerModal: React.FC<UILayoutCustomizerModalProps> = (
 
   if (!isOpen) return null;
 
-  const targetWidgetId = selectedWidgetId || 'main_canvas';
+  const widgetOptions =
+    activeCanvasWidgets.length > 0
+      ? activeCanvasWidgets
+      : Object.entries(SECTION_LABELS).map(([id, title]) => ({ id, title }));
+
+  const targetWidgetId =
+    selectedWidgetId && widgetOptions.some((w) => w.id === selectedWidgetId)
+      ? selectedWidgetId
+      : widgetOptions.some((w) => w.id === 'main_canvas')
+      ? 'main_canvas'
+      : widgetOptions[0]?.id || 'main_canvas';
+
   const activeWidget = layout.widgets?.[targetWidgetId] ||
     DEFAULT_WIDGETS_MAP[targetWidgetId] || {
       id: targetWidgetId,
       order: 1,
       colSpan: 24,
+      widthPct: 100,
       heightPx: 0,
       zoom: 1,
       fontScale: 1,
       buttonScale: 1,
     };
+
+  const activeColSpan = Math.max(
+    4,
+    Math.min(
+      24,
+      Math.round(
+        activeWidget.colSpan || ((activeWidget.widthPct ?? 100) / 100) * 24
+      )
+    )
+  );
+  const activeWidthPct = Math.round((activeColSpan / 24) * 100);
+
+  const orderedWidgetIds = [...widgetOptions]
+    .sort((a, b) => {
+      const ordA =
+        layout.widgets?.[a.id]?.order ?? DEFAULT_WIDGETS_MAP[a.id]?.order ?? 50;
+      const ordB =
+        layout.widgets?.[b.id]?.order ?? DEFAULT_WIDGETS_MAP[b.id]?.order ?? 50;
+      return ordA - ordB;
+    })
+    .map((w) => w.id);
+
+  const currentWidgetOrderIdx = orderedWidgetIds.indexOf(targetWidgetId);
+
+  const handleMoveTargetWidgetOrder = (delta: -1 | 1) => {
+    if (currentWidgetOrderIdx < 0) return;
+    const nextIdx = currentWidgetOrderIdx + delta;
+    if (nextIdx < 0 || nextIdx >= orderedWidgetIds.length) return;
+
+    const reordered = [...orderedWidgetIds];
+    const [moved] = reordered.splice(currentWidgetOrderIdx, 1);
+    reordered.splice(nextIdx, 0, moved);
+
+    const nextWidgets = { ...layout.widgets };
+    reordered.forEach((id, i) => {
+      const base = nextWidgets[id] ||
+        DEFAULT_WIDGETS_MAP[id] || {
+          id,
+          order: i + 1,
+          colSpan: 24,
+          widthPct: 100,
+          heightPx: 0,
+          offsetX: 0,
+          offsetY: 0,
+          zoom: 1,
+          fontScale: 1,
+          buttonScale: 1,
+        };
+      nextWidgets[id] = {
+        ...base,
+        id,
+        offsetX: 0,
+        offsetY: 0,
+        order: i + 1,
+      };
+    });
+
+    updateLiveLayout({
+      widgets: nextWidgets,
+      sectionOrder: reordered as any,
+    });
+  };
 
   const activeElementStyle = selectedElementKey
     ? layout.elementStyles?.[selectedElementKey] || { key: selectedElementKey }
@@ -250,7 +325,7 @@ export const UILayoutCustomizerModal: React.FC<UILayoutCustomizerModalProps> = (
                 </div>
               </div>
 
-              {/* Вибір блоку */}
+              {/* Вибір блоку поточного столу */}
               <div className="flex items-center justify-between gap-2 bg-slate-950 p-2 rounded-xl border border-slate-800">
                 <span className="font-bold text-slate-300 shrink-0">Обране вікно:</span>
                 <select
@@ -258,115 +333,133 @@ export const UILayoutCustomizerModal: React.FC<UILayoutCustomizerModalProps> = (
                   onChange={(e) => setSelectedWidgetId(e.target.value)}
                   className="flex-1 bg-slate-900 border border-amber-500/60 rounded-lg px-2.5 py-1 text-amber-300 font-bold cursor-pointer"
                 >
-                  {Object.entries(SECTION_LABELS).map(([id, title]) => (
-                    <option key={id} value={id}>
-                      {title}
+                  {widgetOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.title}
                     </option>
                   ))}
                 </select>
               </div>
 
-              {/* Плавне зміщення вікна Вгору/Вниз (Y) та Вліво/Вправо (X) */}
+              {/* Порядок у сітці (без накладання) + швидкі кнопки ширини */}
               <div className="p-2.5 bg-slate-950 rounded-xl border border-emerald-500/40 space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-emerald-300">
-                    ✥ Зміщення вікна (або тягніть кнопку «✥ Зсув X/Y» на шапці вікна):
+                    ↕ Порядок у сітці (позиція{' '}
+                    {currentWidgetOrderIdx >= 0 ? currentWidgetOrderIdx + 1 : 1} із{' '}
+                    {orderedWidgetIds.length || 1}):
                   </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateWidgetConfig(targetWidgetId, { offsetX: 0, offsetY: 0 })
-                    }
-                    className="text-[10px] text-slate-400 hover:text-white underline cursor-pointer"
-                  >
-                    Скинути в 0
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={currentWidgetOrderIdx <= 0}
+                      onClick={() => handleMoveTargetWidgetOrder(-1)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-700 disabled:opacity-35 border border-slate-700 text-white font-bold text-[11px] cursor-pointer"
+                    >
+                      ⬆ Вище
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        currentWidgetOrderIdx < 0 ||
+                        currentWidgetOrderIdx >= orderedWidgetIds.length - 1
+                      }
+                      onClick={() => handleMoveTargetWidgetOrder(1)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-700 disabled:opacity-35 border border-slate-700 text-white font-bold text-[11px] cursor-pointer"
+                    >
+                      ⬇ Нижче
+                    </button>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <div className="flex justify-between text-[11px] font-bold">
-                      <span>↕ Вгору / Вниз (Y):</span>
-                      <span className="font-mono text-amber-300">
-                        {activeWidget.offsetY || 0} px
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-350}
-                      max={350}
-                      step={layout.gridStepPx || 5}
-                      value={activeWidget.offsetY || 0}
-                      onChange={(e) =>
-                        updateWidgetConfig(targetWidgetId, {
-                          offsetY: Number(e.target.value),
-                        })
-                      }
-                      className="w-full accent-emerald-500 cursor-pointer"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-[11px] font-bold">
-                      <span>↔ Вліво / Вправо (X):</span>
-                      <span className="font-mono text-sky-300">
-                        {activeWidget.offsetX || 0} px
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-350}
-                      max={350}
-                      step={layout.gridStepPx || 5}
-                      value={activeWidget.offsetX || 0}
-                      onChange={(e) =>
-                        updateWidgetConfig(targetWidgetId, {
-                          offsetX: Number(e.target.value),
-                        })
-                      }
-                      className="w-full accent-sky-500 cursor-pointer"
-                    />
+                <div>
+                  <span className="text-[10px] text-slate-400 font-bold block mb-1">
+                    Швидка ширина вікна (24-колонкова сітка без накладання):
+                  </span>
+                  <div className="grid grid-cols-6 gap-1">
+                    {(
+                      [
+                        { pct: 25, span: 6 },
+                        { pct: 33, span: 8 },
+                        { pct: 50, span: 12 },
+                        { pct: 67, span: 16 },
+                        { pct: 75, span: 18 },
+                        { pct: 100, span: 24 },
+                      ] as const
+                    ).map((preset) => (
+                      <button
+                        key={preset.span}
+                        type="button"
+                        onClick={() =>
+                          updateWidgetConfig(targetWidgetId, {
+                            colSpan: preset.span,
+                            widthPct: preset.pct,
+                          })
+                        }
+                        className={`py-1 rounded-lg font-mono text-[10px] font-black border cursor-pointer ${
+                          activeColSpan === preset.span
+                            ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {preset.pct}%
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
 
-              {/* Плавна Ширина (15%..100% з кроком 1%) та Висота (px) */}
+              {/* Ширина по 24-колонковій сітці та Висота (px) */}
               <div className="grid grid-cols-2 gap-2">
                 <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800 space-y-1">
                   <div className="flex justify-between font-bold">
-                    <span>↔ Ширина (крок 1%):</span>
+                    <span>↔ Ширина:</span>
                     <span className="font-mono text-amber-300">
-                      {activeWidget.widthPct ?? Math.round((activeWidget.colSpan / 24) * 100)}%
+                      {activeWidthPct}% ({activeColSpan}/24)
                     </span>
                   </div>
                   <input
                     type="range"
-                    min={15}
-                    max={100}
+                    min={4}
+                    max={24}
                     step={1}
-                    value={
-                      activeWidget.widthPct ?? Math.round((activeWidget.colSpan / 24) * 100)
-                    }
-                    onChange={(e) =>
+                    value={activeColSpan}
+                    onChange={(e) => {
+                      const nextSpan = Number(e.target.value);
                       updateWidgetConfig(targetWidgetId, {
-                        widthPct: Number(e.target.value),
-                      })
-                    }
+                        colSpan: nextSpan,
+                        widthPct: Math.round((nextSpan / 24) * 100),
+                      });
+                    }}
                     className="w-full accent-amber-500 cursor-pointer"
                   />
                 </div>
 
                 <div className="p-2.5 bg-slate-950 rounded-xl border border-slate-800 space-y-1">
-                  <div className="flex justify-between font-bold">
-                    <span>↕ Висота вікна:</span>
-                    <span className="font-mono text-sky-300">
-                      {activeWidget.heightPx > 0 ? `${activeWidget.heightPx} px` : 'Авто'}
-                    </span>
+                  <div className="flex items-center justify-between gap-1 font-bold">
+                    <span>↕ Висота:</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-sky-300">
+                        {activeWidget.heightPx > 0 ? `${activeWidget.heightPx} px` : 'Авто'}
+                      </span>
+                      {activeWidget.heightPx > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateWidgetConfig(targetWidgetId, { heightPx: 0 })
+                          }
+                          className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-sky-700 text-[10px] text-sky-200 cursor-pointer"
+                          title="Повернути автоматичну висоту"
+                        >
+                          ↕ Авто
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <input
                     type="range"
                     min={0}
-                    max={1000}
+                    max={1200}
                     step={layout.gridStepPx || 5}
                     value={activeWidget.heightPx || 0}
                     onChange={(e) =>

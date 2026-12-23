@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 :root {
-  --ui-grid-cols: 100;
+  --ui-grid-cols: 24;
   --ui-split-ratio: 67%;
   --ui-cards-per-row: 3;
   --ui-checklist-cols: 2;

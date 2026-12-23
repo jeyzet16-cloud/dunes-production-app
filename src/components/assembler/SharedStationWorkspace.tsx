@@ -549,9 +549,21 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
     buildCurtainsForOrder,
   ]);
 
+  const effectiveFilterMode =
+    filterMode === 'ready_for_station' &&
+    stationOrders.readyList.length === 0 &&
+    stationOrders.waitingUpstreamList.length > 0
+      ? 'waiting_upstream'
+      : filterMode;
+
+  const displayedList =
+    effectiveFilterMode === 'ready_for_station'
+      ? stationOrders.readyList
+      : stationOrders.waitingUpstreamList;
+
   const stationQueueOrders = useMemo<EnrichedDrawerOrder[]>(() => {
-    return stationOrders.readyList.map((item, idx) => {
-      const prevOrd = idx > 0 ? stationOrders.readyList[idx - 1].order : null;
+    return displayedList.map((item, idx) => {
+      const prevOrd = idx > 0 ? displayedList[idx - 1].order : null;
       const units = buildCurtainsForOrder(item.order, item.route, item.step);
 
       const tasks = units.flatMap((unit) => {
@@ -616,7 +628,7 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
         otherTableNames: [],
       };
     });
-  }, [stationOrders.readyList, buildCurtainsForOrder, selectedTableId, activeTable?.name]);
+  }, [displayedList, buildCurtainsForOrder, selectedTableId, activeTable?.name]);
 
   const totalPlannedPiecesCount = useMemo(
     () =>
@@ -1166,18 +1178,6 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
     alert(`🔄 Завдання на терміновий переріз відправлено на відповідний стіл!`);
   };
 
-  const effectiveFilterMode =
-    filterMode === 'ready_for_station' &&
-    stationOrders.readyList.length === 0 &&
-    stationOrders.waitingUpstreamList.length > 0
-      ? 'waiting_upstream'
-      : filterMode;
-
-  const displayedList =
-    effectiveFilterMode === 'ready_for_station'
-      ? stationOrders.readyList
-      : stationOrders.waitingUpstreamList;
-
   const safeOrderIdx = Math.min(
     Math.max(0, focusedOrderIndex),
     Math.max(0, displayedList.length - 1)
@@ -1213,7 +1213,7 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
           {
             id: 'control_bar',
             title: '🎛️ Верхній пульт поста Збірки',
-            defaultOrder: 1,
+            defaultOrder: 2,
             defaultColSpan: 24,
             content: (
               <div className="bg-slate-900 border border-slate-800 px-3.5 py-2 rounded-2xl shadow-lg flex flex-wrap items-center justify-between gap-2">
@@ -1340,7 +1340,7 @@ export const SharedStationWorkspace: React.FC<SharedStationWorkspaceProps> = ({
             id: 'queue_strip',
             title: '📏 Панель черги штор',
             defaultOrder:
-              (layout.queueDockPosition || layout.queueStripPosition) === 'bottom' ? 90 : 2,
+              (layout.queueDockPosition || layout.queueStripPosition) === 'bottom' ? 90 : 1,
             defaultColSpan: 24,
             content: queueStripElem,
           },

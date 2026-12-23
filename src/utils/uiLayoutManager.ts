@@ -205,7 +205,7 @@ export const DEFAULT_WIDGETS_MAP: Record<string, WidgetBoxConfig> = {
 };
 
 export const DEFAULT_UI_LAYOUT_CONFIG: WorkstationUILayoutConfig = {
-  gridColumns: 100,
+  gridColumns: 24,
   gridStepPx: 5,
   gridGapPx: 10,
   splitRatioPercent: 67,
@@ -244,6 +244,11 @@ export const DEFAULT_UI_LAYOUT_CONFIG: WorkstationUILayoutConfig = {
   hiddenSections: [],
 };
 
+export interface ActiveCanvasWidgetMeta {
+  id: string;
+  title: string;
+}
+
 const BAS_ROUTING_KEY = 'UI_LAYOUT_CONFIGS';
 const EVENT_NAME = 'dunes-ui-layout-changed';
 const EDIT_MODE_EVENT = 'dunes-ui-edit-mode-changed';
@@ -257,6 +262,17 @@ let globalEditMode = false;
 let globalInspectorMode: 'widgets' | 'elements' = 'widgets';
 let globalSelectedWidgetId: string | null = null;
 let globalSelectedElementKey: string | null = null;
+let globalActiveCanvasWidgets: ActiveCanvasWidgetMeta[] = [];
+
+export function setGlobalActiveCanvasWidgets(list: ActiveCanvasWidgetMeta[]): void {
+  const prevSig = globalActiveCanvasWidgets.map((w) => `${w.id}:${w.title}`).join('|');
+  const nextSig = list.map((w) => `${w.id}:${w.title}`).join('|');
+  if (prevSig === nextSig) return;
+  globalActiveCanvasWidgets = list;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EDIT_MODE_EVENT));
+  }
+}
 
 export function setGlobalUILayoutEditMode(
   enabled: boolean,
@@ -301,6 +317,7 @@ export function useUILayoutEditMode() {
     inspectorMode: globalInspectorMode,
     selectedWidgetId: globalSelectedWidgetId,
     selectedElementKey: globalSelectedElementKey,
+    activeCanvasWidgets: globalActiveCanvasWidgets,
     setEditMode: setGlobalUILayoutEditMode,
     setSelectedWidgetId: setGlobalSelectedWidget,
     setSelectedElementKey: setGlobalSelectedElement,
@@ -379,11 +396,13 @@ export function sanitizeUILayoutConfig(
         fontScale: 1,
         buttonScale: 1,
       };
-      const colSpanVal = Math.round(clamp(w.colSpan, 3, 24, base.colSpan));
-      const derivedWidthPct =
-        typeof w.widthPct === 'number'
-          ? Math.round(clamp(w.widthPct, 12, 100, 100))
-          : Math.round((colSpanVal / 24) * 100);
+      const colSpanVal =
+        typeof w.colSpan === 'number' && !isNaN(w.colSpan)
+          ? Math.round(clamp(w.colSpan, 4, 24, base.colSpan))
+          : typeof w.widthPct === 'number' && !isNaN(w.widthPct)
+          ? Math.round(clamp((w.widthPct / 100) * 24, 4, 24, base.colSpan))
+          : base.colSpan;
+      const derivedWidthPct = Math.round((colSpanVal / 24) * 100);
 
       mergedWidgets[k] = {
         ...base,
@@ -393,8 +412,8 @@ export function sanitizeUILayoutConfig(
         colSpan: colSpanVal,
         widthPct: derivedWidthPct,
         heightPx: Math.round(clamp(w.heightPx, 0, 1800, base.heightPx)),
-        offsetX: Math.round(clamp(w.offsetX, -800, 800, 0)),
-        offsetY: Math.round(clamp(w.offsetY, -800, 800, 0)),
+        offsetX: 0,
+        offsetY: 0,
         zoom: Number(clamp(w.zoom, 0.7, 1.5, base.zoom).toFixed(2)),
         fontScale: Number(clamp(w.fontScale, 0.75, 1.8, base.fontScale).toFixed(2)),
         buttonScale: Number(clamp(w.buttonScale, 0.75, 1.8, base.buttonScale).toFixed(2)),
@@ -448,7 +467,7 @@ export function sanitizeUILayoutConfig(
       : 4;
 
   return {
-    gridColumns: Math.round(clamp(raw.gridColumns, 12, 100, 100)),
+    gridColumns: 24,
     gridStepPx: Math.round(clamp(raw.gridStepPx, 1, 50, 5)),
     gridGapPx: Math.round(clamp(raw.gridGapPx, 0, 32, 10)),
     splitRatioPercent: Math.round(clamp(raw.splitRatioPercent, 25, 85, 67)),
@@ -707,15 +726,17 @@ export function useWorkstationUILayout(tableId?: string, employeeId?: string) {
         };
 
       const nextPatch = { ...patch };
-      if (typeof nextPatch.widthPct === 'number' && nextPatch.colSpan === undefined) {
-        nextPatch.colSpan = Math.max(3, Math.min(24, Math.round((nextPatch.widthPct / 100) * 24)));
-      } else if (typeof nextPatch.colSpan === 'number' && nextPatch.widthPct === undefined) {
+      if (typeof nextPatch.colSpan === 'number') {
+        nextPatch.colSpan = Math.max(4, Math.min(24, Math.round(nextPatch.colSpan)));
+        nextPatch.widthPct = Math.round((nextPatch.colSpan / 24) * 100);
+      } else if (typeof nextPatch.widthPct === 'number') {
+        nextPatch.colSpan = Math.max(4, Math.min(24, Math.round((nextPatch.widthPct / 100) * 24)));
         nextPatch.widthPct = Math.round((nextPatch.colSpan / 24) * 100);
       }
 
       const nextWidgets = {
         ...layout.widgets,
-        [widgetId]: { ...existing, ...nextPatch, id: widgetId },
+        [widgetId]: { ...existing, ...nextPatch, offsetX: 0, offsetY: 0, id: widgetId },
       };
       updateLiveLayout({ widgets: nextWidgets });
     },
